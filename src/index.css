@@ -1,0 +1,7 @@
+@import "tailwindcss";
+
+@layer base {
+  input[type="range"] {
+    accent-color: #f59e0b;
+  }
+}

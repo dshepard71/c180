@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f59e0b" />
+      <stop offset="100%" stop-color="#dc2626" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#bg)" />
+  <!-- Laser Head / Nozzle -->
+  <path d="M 24 12 L 40 12 L 36 26 L 28 26 Z" fill="#ffffff" />
+  <!-- Laser Beam -->
+  <line x1="32" y1="26" x2="32" y2="44" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" />
+  <!-- Spark / Cut Point -->
+  <circle cx="32" cy="45" r="4.5" fill="#fef08a" />
+  <path d="M 16 49 L 48 49" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity="0.9" />
+  <path d="M 23 39 L 27 42 M 41 39 L 37 42 M 22 45 L 25 45 M 42 45 L 39 45" stroke="#fef08a" stroke-width="2.2" stroke-linecap="round" />
+</svg>

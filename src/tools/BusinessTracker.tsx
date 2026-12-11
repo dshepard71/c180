@@ -1,0 +1,1878 @@
+import React, { useState, useMemo } from 'react';
+import NumericInput from '../components/NumericInput';
+import {
+  DollarSign,
+  Receipt,
+  Car,
+  Calendar,
+  Wrench,
+  Images,
+  Upload,
+  Download,
+  Plus,
+  Trash2,
+  Zap,
+  Check,
+  Camera,
+  FileText,
+} from 'lucide-react';
+import type {
+  AssetStatus,
+  BusinessData,
+  SavedVenue,
+  ShopEvent,
+  UsState,
+} from '../types/business';
+import { importSheetCsv, type SheetImportKind } from '../lib/csvImporter';
+import {
+  exportCleanAssetsCsv,
+  exportCleanExpensesCsv,
+  exportCleanMileageCsv,
+  exportCleanSalesTaxCsv,
+  openPrintableTaxReport,
+} from '../lib/taxReports';
+import { compressPhotoToDataUrl } from '../lib/imageCompress';
+
+export type BusinessSubTab = 'sales' | 'expenses' | 'mileage' | 'events' | 'assets' | 'portfolio' | 'import';
+
+interface BusinessTrackerProps {
+  data: BusinessData;
+  setData: React.Dispatch<React.SetStateAction<BusinessData>>;
+  initialTab?: BusinessSubTab;
+}
+
+const todayStr = () => new Date().toISOString().slice(0, 10);
+
+export default function BusinessTracker({ data, setData, initialTab = 'sales' }: BusinessTrackerProps) {
+  const [subTab, setSubTab] = useState<BusinessSubTab>(initialTab);
+
+  // Sync if navigated from Dashboard quick action
+  React.useEffect(() => {
+    setSubTab(initialTab);
+  }, [initialTab]);
+
+  const eventMap = useMemo(() => {
+    const m = new Map<string, ShopEvent>();
+    for (const ev of data.events) m.set(ev.id, ev);
+    return m;
+  }, [data.events]);
+
+  const resolveEventLabel = (eventId: string, fallback = '') => {
+    const ev = eventMap.get(eventId);
+    if (ev) return `${ev.name}${ev.state ? ` (${ev.state})` : ''} • ${ev.startDate}`;
+    return fallback || eventId || 'Direct / Unassigned';
+  };
+
+  // --- SALES STATE ---
+  const [activeSaleEventId, setActiveSaleEventId] = useState<string>(() => data.events[0]?.id || '');
+  const [quickPayMethod, setQuickPayMethod] = useState<string>('Cash');
+  const [saleDesc, setSaleDesc] = useState('');
+  const [saleCat, setSaleCat] = useState('Signs');
+  const [salePrice, setSalePrice] = useState('');
+  const [saleDate, setSaleDate] = useState(todayStr());
+  const [salePhoto, setSalePhoto] = useState<string | undefined>(undefined);
+  const [quickFlash, setQuickFlash] = useState<string | null>(null);
+  const [editingQuickSales, setEditingQuickSales] = useState<boolean>(false);
+
+  const handleQuickSale = (label: string, category: string, price: number) => {
+    const ev = eventMap.get(activeSaleEventId);
+    const id = `sale-${Date.now()}`;
+    setData((prev) => ({
+      ...prev,
+      sales: [
+        {
+          id,
+          date: todayStr(),
+          eventId: activeSaleEventId,
+          marketLocation: ev?.name || 'Direct Sale',
+          itemDescription: label,
+          category,
+          price,
+          paymentMethod: quickPayMethod,
+        },
+        ...prev.sales,
+      ],
+    }));
+    setQuickFlash(`Logged ${label} ($${price} ${quickPayMethod})!`);
+    window.setTimeout(() => setQuickFlash(null), 1800);
+  };
+
+  const handleAddSale = (e: React.FormEvent) => {
+    e.preventDefault();
+    const p = parseFloat(salePrice);
+    if (!saleDesc.trim() || Number.isNaN(p)) return;
+    const ev = eventMap.get(activeSaleEventId);
+    setData((prev) => ({
+      ...prev,
+      sales: [
+        {
+          id: `sale-${Date.now()}`,
+          date: saleDate || todayStr(),
+          eventId: activeSaleEventId,
+          marketLocation: ev?.name || 'Direct Sale',
+          itemDescription: saleDesc.trim(),
+          category: saleCat,
+          price: p,
+          paymentMethod: quickPayMethod,
+          photoDataUrl: salePhoto,
+        },
+        ...prev.sales,
+      ],
+    }));
+    setSaleDesc('');
+    setSalePrice('');
+    setSalePhoto(undefined);
+  };
+
+  // --- EXPENSES STATE (with Tools -> Assets sync!) ---
+  const [expDate, setExpDate] = useState(todayStr());
+  const [expType, setExpType] = useState('Materials');
+  const [expDesc, setExpDesc] = useState('');
+  const [expAmount, setExpAmount] = useState('');
+  const [expEventId, setExpEventId] = useState('');
+  const [expReceipt, setExpReceipt] = useState<string | undefined>(undefined);
+  const [alsoAddAsset, setAlsoAddAsset] = useState(true);
+  const [assetBrand, setAssetBrand] = useState('');
+  const [assetSerial, setAssetSerial] = useState('');
+
+  const handleAddExpense = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = parseFloat(expAmount);
+    if (!expDesc.trim() || Number.isNaN(amt)) return;
+    const nowId = Date.now();
+    setData((prev) => ({
+      ...prev,
+      expenses: [
+        {
+          id: `exp-${nowId}`,
+          date: expDate || todayStr(),
+          expenseType: expType,
+          description: expDesc.trim(),
+          amount: amt,
+          eventId: expEventId,
+          receiptPhotoDataUrl: expReceipt,
+        },
+        ...prev.expenses,
+      ],
+      assets:
+        expType === 'Tools' && alsoAddAsset
+          ? [
+              {
+                id: `ast-${nowId}`,
+                datePurchased: expDate || todayStr(),
+                toolName: expDesc.trim(),
+                brandModel: assetBrand.trim(),
+                serialNumber: assetSerial.trim(),
+                purchasePrice: amt,
+                status: 'Good',
+                photoDataUrl: expReceipt,
+              },
+              ...prev.assets,
+            ]
+          : prev.assets,
+    }));
+    setExpDesc('');
+    setExpAmount('');
+    setExpReceipt(undefined);
+    setAssetBrand('');
+    setAssetSerial('');
+  };
+
+  // --- MILEAGE STATE ---
+  const [miDate, setMiDate] = useState(todayStr());
+  const [miDest, setMiDest] = useState('');
+  const [miEventId, setMiEventId] = useState('');
+  const [miStart, setMiStart] = useState('');
+  const [miEnd, setMiEnd] = useState('');
+  const [miDirect, setMiDirect] = useState('');
+  const [finishEndMap, setFinishEndMap] = useState<Record<string, string>>({});
+
+  const handleAddMileage = (e: React.FormEvent) => {
+    e.preventDefault();
+    const s = miStart ? parseFloat(miStart) : undefined;
+    const en = miEnd ? parseFloat(miEnd) : undefined;
+    const dir = miDirect ? parseFloat(miDirect) : undefined;
+    let miles = 0;
+    let inProgress = false;
+
+    if (dir !== undefined && !Number.isNaN(dir) && dir > 0) {
+      miles = dir;
+    } else if (s !== undefined && en !== undefined && en >= s) {
+      miles = Math.round((en - s) * 10) / 10;
+    } else if (s !== undefined && (en === undefined || Number.isNaN(en))) {
+      miles = 0;
+      inProgress = true;
+    } else {
+      return;
+    }
+
+    const ev = eventMap.get(miEventId);
+    setData((prev) => ({
+      ...prev,
+      mileage: [
+        {
+          id: `mi-${Date.now()}`,
+          date: miDate || todayStr(),
+          eventId: miEventId,
+          destination: miDest.trim() || ev?.name || 'Business Trip',
+          startOdometer: s,
+          endOdometer: en,
+          miles,
+          inProgress,
+        },
+        ...prev.mileage,
+      ],
+    }));
+    setMiDest('');
+    setMiStart('');
+    setMiEnd('');
+    setMiDirect('');
+  };
+
+  const handleQuickSavedTrip = (v: SavedVenue) => {
+    if (v.defaultMiles <= 0) return;
+    setData((prev) => ({
+      ...prev,
+      mileage: [
+        {
+          id: `mi-${Date.now()}`,
+          date: todayStr(),
+          eventId: '',
+          destination: `${v.name} (Round Trip)`,
+          miles: v.defaultMiles,
+          inProgress: false,
+        },
+        ...prev.mileage,
+      ],
+    }));
+  };
+
+  const handleFinishTrip = (tripId: string, startOdo: number) => {
+    const endVal = parseFloat(finishEndMap[tripId] || '');
+    if (Number.isNaN(endVal) || endVal < startOdo) return;
+    setData((prev) => ({
+      ...prev,
+      mileage: prev.mileage.map((m) =>
+        m.id === tripId
+          ? { ...m, endOdometer: endVal, miles: Math.round((endVal - startOdo) * 10) / 10, inProgress: false }
+          : m
+      ),
+    }));
+  };
+
+  // --- EVENTS & SAVED VENUES STATE ---
+  const [evName, setEvName] = useState('');
+  const [evDate, setEvDate] = useState(todayStr());
+  const [evLoc, setEvLoc] = useState('');
+  const [evFee, setEvFee] = useState('0');
+  const [evState, setEvState] = useState<UsState>('ME');
+  const [autoLogFee, setAutoLogFee] = useState(true);
+  const [autoLogMiles, setAutoLogMiles] = useState(true);
+
+  // Craft Fair Packing Checklist (auto-saved in localStorage)
+  const [packItems, setPackItems] = useState<{ id: string; text: string; done: boolean }[]>(() => {
+    try {
+      const saved = localStorage.getItem('shepscw_packing_list_v1');
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // ignore
+    }
+    return [
+      { id: 'pk1', text: '10×10 Canopy & Weights', done: false },
+      { id: 'pk2', text: 'Folding Tables & Tablecloths', done: false },
+      { id: 'pk3', text: 'Cash Box + Change ($1s, $5s, $10s)', done: false },
+      { id: 'pk4', text: 'Venmo QR Code Sign', done: false },
+      { id: 'pk5', text: 'Business Cards & Banner', done: false },
+      { id: 'pk6', text: 'Price Tags, Tape & Sharpie', done: false },
+      { id: 'pk7', text: 'Display Stands & Risers', done: false },
+      { id: 'pk8', text: 'Bags / Wrapping Paper & Phone Charger', done: false },
+    ];
+  });
+  const [newPackText, setNewPackText] = useState('');
+
+  React.useEffect(() => {
+    try {
+      localStorage.setItem('shepscw_packing_list_v1', JSON.stringify(packItems));
+    } catch {
+      // ignore
+    }
+  }, [packItems]);
+
+  const startMarketDayFromVenue = (v: SavedVenue) => {
+    const nowId = Date.now();
+    const newEvtId = `evt-${nowId}`;
+    const today = todayStr();
+    setData((prev) => ({
+      ...prev,
+      events: [
+        {
+          id: newEvtId,
+          name: v.name,
+          startDate: today,
+          endDate: today,
+          location: v.location,
+          boothFee: v.defaultBoothFee,
+          startTime: v.defaultStartTime,
+          endTime: v.defaultEndTime,
+          state: v.state,
+        },
+        ...prev.events,
+      ],
+      expenses:
+        autoLogFee && v.defaultBoothFee > 0
+          ? [
+              {
+                id: `exp-fee-${nowId}`,
+                date: today,
+                expenseType: 'Booth Fee',
+                description: `Automatic Booth Fee for ${v.name}`,
+                amount: v.defaultBoothFee,
+                eventId: newEvtId,
+              },
+              ...prev.expenses,
+            ]
+          : prev.expenses,
+      mileage:
+        autoLogMiles && v.defaultMiles > 0
+          ? [
+              {
+                id: `mi-evt-${nowId}`,
+                date: today,
+                eventId: newEvtId,
+                destination: `${v.name} (Round Trip)`,
+                miles: v.defaultMiles,
+                inProgress: false,
+              },
+              ...prev.mileage,
+            ]
+          : prev.mileage,
+    }));
+    setActiveSaleEventId(newEvtId);
+    setQuickFlash(`Started ${v.name} for today!`);
+    window.setTimeout(() => setQuickFlash(null), 2200);
+  };
+
+  const handleAddEvent = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!evName.trim()) return;
+    const fee = parseFloat(evFee) || 0;
+    const nowId = Date.now();
+    const newEvtId = `evt-${nowId}`;
+    setData((prev) => ({
+      ...prev,
+      events: [
+        {
+          id: newEvtId,
+          name: evName.trim(),
+          startDate: evDate || todayStr(),
+          endDate: evDate || todayStr(),
+          location: evLoc.trim(),
+          boothFee: fee,
+          startTime: '',
+          endTime: '',
+          state: evState,
+        },
+        ...prev.events,
+      ],
+      expenses:
+        autoLogFee && fee > 0
+          ? [
+              {
+                id: `exp-fee-${nowId}`,
+                date: evDate || todayStr(),
+                expenseType: 'Booth Fee',
+                description: `Automatic Booth Fee for ${evName.trim()}`,
+                amount: fee,
+                eventId: newEvtId,
+              },
+              ...prev.expenses,
+            ]
+          : prev.expenses,
+    }));
+    setEvName('');
+    setEvLoc('');
+    setEvFee('0');
+  };
+
+  // --- ASSETS STATE ---
+  const [astName, setAstName] = useState('');
+  const [astBrand, setAstBrand] = useState('');
+  const [astSerial, setAstSerial] = useState('');
+  const [astPrice, setAstPrice] = useState('');
+  const [astDate, setAstDate] = useState(todayStr());
+  const [astPhoto, setAstPhoto] = useState<string | undefined>(undefined);
+
+  const handleAddAsset = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!astName.trim()) return;
+    setData((prev) => ({
+      ...prev,
+      assets: [
+        {
+          id: `ast-${Date.now()}`,
+          datePurchased: astDate || todayStr(),
+          toolName: astName.trim(),
+          brandModel: astBrand.trim(),
+          serialNumber: astSerial.trim(),
+          purchasePrice: parseFloat(astPrice) || 0,
+          status: 'Good',
+          photoDataUrl: astPhoto,
+        },
+        ...prev.assets,
+      ],
+    }));
+    setAstName('');
+    setAstBrand('');
+    setAstSerial('');
+    setAstPrice('');
+    setAstPhoto(undefined);
+  };
+
+  // --- PORTFOLIO STATE ---
+  const [portName, setPortName] = useState('');
+  const [portCat, setPortCat] = useState('Custom Furniture');
+  const [portPrice, setPortPrice] = useState('');
+  const [portDesc, setPortDesc] = useState('');
+  const [portPhoto, setPortPhoto] = useState<string | undefined>(undefined);
+
+  const handleAddPortfolio = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!portName.trim()) return;
+    setData((prev) => ({
+      ...prev,
+      portfolio: [
+        {
+          id: `port-${Date.now()}`,
+          itemName: portName.trim(),
+          category: portCat,
+          startingPrice: parseFloat(portPrice) || 0,
+          description: portDesc.trim(),
+          photoDataUrl: portPhoto,
+        },
+        ...prev.portfolio,
+      ],
+    }));
+    setPortName('');
+    setPortPrice('');
+    setPortDesc('');
+    setPortPhoto(undefined);
+  };
+
+  // --- CSV / PASTE IMPORT & BULK PHOTO MATCHER STATE ---
+  const [importLog, setImportLog] = useState<string[]>([]);
+  const [pasteKind, setPasteKind] = useState<SheetImportKind>('events');
+  const [pasteText, setPasteText] = useState<string>('');
+  const [isMatchingPhotos, setIsMatchingPhotos] = useState<boolean>(false);
+  const [lightboxPhoto, setLightboxPhoto] = useState<string | null>(null);
+  const [taxYear, setTaxYear] = useState<string>(() => String(new Date().getFullYear()));
+
+  const taxYears = useMemo(() => {
+    const s = new Set<string>([String(new Date().getFullYear())]);
+    data.sales.forEach((x) => x.date && s.add(x.date.slice(0, 4)));
+    data.expenses.forEach((x) => x.date && s.add(x.date.slice(0, 4)));
+    data.mileage.forEach((x) => x.date && s.add(x.date.slice(0, 4)));
+    return ['All', ...Array.from(s).sort((a, b) => b.localeCompare(a))];
+  }, [data]);
+
+  const handleBulkMatchPhotos = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setIsMatchingPhotos(true);
+
+    // Build lookup maps by exact record ID (AppSheet filenames always start with "<ID>.", e.g. "39b14776.Photo.205310.jpg")
+    const saleIds = new Set(data.sales.map((s) => s.id.toLowerCase()));
+    const expIds = new Set(data.expenses.map((e) => e.id.toLowerCase()));
+    const assetIds = new Set(data.assets.map((a) => a.id.toLowerCase()));
+    const portIds = new Set(data.portfolio.map((p) => p.id.toLowerCase()));
+
+    const matchedSales = new Map<string, string>();
+    const matchedExp = new Map<string, string>();
+    const matchedAssets = new Map<string, string>();
+    const matchedPort = new Map<string, string>();
+    let unmatched = 0;
+
+    for (const file of Array.from(files)) {
+      if (!file.type.startsWith('image/')) continue;
+      // Extract ID prefix before the first dot (e.g., "39b14776.Photo.205310.jpg" -> "39b14776")
+      const idPrefix = file.name.split('.')[0].trim().toLowerCase();
+      if (!idPrefix) {
+        unmatched++;
+        continue;
+      }
+
+      const targetSale = saleIds.has(idPrefix);
+      const targetExp = expIds.has(idPrefix);
+      const targetAsset = assetIds.has(idPrefix);
+      const targetPort = portIds.has(idPrefix);
+
+      if (!targetSale && !targetExp && !targetAsset && !targetPort) {
+        unmatched++;
+        continue;
+      }
+
+      try {
+        const compressed = await compressPhotoToDataUrl(file, 800, 0.72);
+        if (targetSale) matchedSales.set(idPrefix, compressed);
+        if (targetExp) matchedExp.set(idPrefix, compressed);
+        if (targetAsset) matchedAssets.set(idPrefix, compressed);
+        if (targetPort) matchedPort.set(idPrefix, compressed);
+      } catch {
+        unmatched++;
+      }
+    }
+
+    const totalMatched = matchedSales.size + matchedExp.size + matchedAssets.size + matchedPort.size;
+
+    if (totalMatched > 0) {
+      setData((prev) => ({
+        ...prev,
+        sales: prev.sales.map((s) => {
+          const url = matchedSales.get(s.id.toLowerCase());
+          return url ? { ...s, photoDataUrl: url } : s;
+        }),
+        expenses: prev.expenses.map((e) => {
+          const url = matchedExp.get(e.id.toLowerCase());
+          return url ? { ...e, receiptPhotoDataUrl: url } : e;
+        }),
+        assets: prev.assets.map((a) => {
+          const url = matchedAssets.get(a.id.toLowerCase());
+          return url ? { ...a, photoDataUrl: url } : a;
+        }),
+        portfolio: prev.portfolio.map((p) => {
+          const url = matchedPort.get(p.id.toLowerCase());
+          return url ? { ...p, photoDataUrl: url } : p;
+        }),
+      }));
+    }
+
+    const parts: string[] = [];
+    if (matchedPort.size) parts.push(`${matchedPort.size} Portfolio`);
+    if (matchedAssets.size) parts.push(`${matchedAssets.size} Assets`);
+    if (matchedSales.size) parts.push(`${matchedSales.size} Sales`);
+    if (matchedExp.size) parts.push(`${matchedExp.size} Receipts`);
+
+    setImportLog((logs) => [
+      `[PHOTOS] Matched ${totalMatched} photo(s)${parts.length ? ` (${parts.join(', ')})` : ''}${
+        unmatched > 0 ? ` • ${unmatched} unmatched` : ''
+      }.`,
+      ...logs.slice(0, 9),
+    ]);
+    setIsMatchingPhotos(false);
+  };
+
+  const handlePasteImport = () => {
+    if (!pasteText.trim()) return;
+    setData((prev) => {
+      const res = importSheetCsv(pasteKind, pasteText, prev);
+      setImportLog((logs) => [`[${pasteKind.toUpperCase()}] ${res.notes}`, ...logs.slice(0, 9)]);
+      return res.next;
+    });
+    setPasteText('');
+  };
+
+  const handleCsvFile = (kind: SheetImportKind, file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result || '');
+      setData((prev) => {
+        const res = importSheetCsv(kind, text, prev);
+        setImportLog((logs) => [`[${kind.toUpperCase()}] ${res.notes}`, ...logs.slice(0, 9)]);
+        return res.next;
+      });
+    };
+    reader.readAsText(file);
+  };
+
+  // Expense summary by type
+  const expTotalsByType = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const e of data.expenses) m.set(e.expenseType, (m.get(e.expenseType) || 0) + e.amount);
+    return Array.from(m.entries()).sort((a, b) => b[1] - a[1]);
+  }, [data.expenses]);
+
+  const TABS: { id: BusinessSubTab; label: string; count?: number; icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: 'sales', label: 'Sales', count: data.sales.length, icon: DollarSign },
+    { id: 'expenses', label: 'Expenses', count: data.expenses.length, icon: Receipt },
+    { id: 'mileage', label: 'Mileage', count: data.mileage.length, icon: Car },
+    { id: 'events', label: 'Events', count: data.events.length, icon: Calendar },
+    { id: 'assets', label: 'Assets', count: data.assets.length, icon: Wrench },
+    { id: 'portfolio', label: 'Portfolio', count: data.portfolio.length, icon: Images },
+    { id: 'import', label: 'Import / Tax CSV', icon: Upload },
+  ];
+
+  return (
+    <div className="flex-1 bg-zinc-950 text-zinc-100 p-4 md:p-6 overflow-y-auto">
+      <div className="max-w-6xl mx-auto space-y-5">
+        {/* Sub-Nav Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">
+          <div className="flex flex-wrap gap-1.5">
+            {TABS.map(({ id, label, count, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setSubTab(id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
+                  subTab === id
+                    ? 'bg-amber-500/15 border-amber-500/60 text-amber-300'
+                    : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {label}
+                {typeof count === 'number' && (
+                  <span className="text-[10px] px-1.5 rounded-full bg-zinc-800 text-zinc-300">{count}</span>
+                )}
+              </button>
+            ))}
+          </div>
+          {quickFlash && (
+            <span className="text-xs px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 flex items-center gap-1">
+              <Check className="w-3.5 h-3.5" /> {quickFlash}
+            </span>
+          )}
+        </div>
+
+        {/* ==================== 1. SALES TAB ==================== */}
+        {subTab === 'sales' && (
+          <div className="space-y-5">
+            {/* Market Day 1-Tap Quick Sale Strip */}
+            <div className="p-4 rounded-2xl bg-zinc-900/80 border border-amber-500/30 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                    <Zap className="w-4 h-4" />
+                    Market Day 1-Tap Quick Sale
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingQuickSales((v) => !v)}
+                    className="px-2 py-0.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[10px] font-semibold text-zinc-200"
+                  >
+                    {editingQuickSales ? 'Done Editing' : 'Edit Prices / Buttons'}
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <select
+                    value={activeSaleEventId}
+                    onChange={(e) => setActiveSaleEventId(e.target.value)}
+                    className="bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs text-zinc-200 max-w-[240px]"
+                  >
+                    <option value="">Direct / No Event</option>
+                    {data.events.map((ev) => (
+                      <option key={ev.id} value={ev.id}>
+                        {ev.name} ({ev.startDate}) {ev.state ? `[${ev.state}]` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="inline-flex rounded-lg border border-zinc-700 overflow-hidden text-xs">
+                    {['Cash', 'Venmo', 'Card'].map((pm) => (
+                      <button
+                        key={pm}
+                        type="button"
+                        onClick={() => setQuickPayMethod(pm)}
+                        className={`px-2.5 py-1 font-semibold ${
+                          quickPayMethod === pm ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-950 text-zinc-400'
+                        }`}
+                      >
+                        {pm}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {editingQuickSales ? (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+                    {data.quickSales.map((qs) => (
+                      <div
+                        key={qs.id}
+                        className="p-2 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center gap-1.5"
+                      >
+                        <input
+                          type="text"
+                          value={qs.label}
+                          onChange={(e) =>
+                            setData((p) => ({
+                              ...p,
+                              quickSales: p.quickSales.map((x) =>
+                                x.id === qs.id ? { ...x, label: e.target.value } : x
+                              ),
+                            }))
+                          }
+                          className="flex-1 min-w-0 bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-zinc-100"
+                        />
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <span className="text-zinc-500">$</span>
+                          <NumericInput
+                            min={0}
+                            decimals={2}
+                            value={qs.price}
+                            onChange={(val) =>
+                              setData((p) => ({
+                                ...p,
+                                quickSales: p.quickSales.map((x) => (x.id === qs.id ? { ...x, price: val } : x)),
+                              }))
+                            }
+                            className="w-14 text-right font-mono bg-zinc-900 border border-zinc-800 rounded px-1.5 py-1 text-emerald-400"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setData((p) => ({
+                              ...p,
+                              quickSales: p.quickSales.filter((x) => x.id !== qs.id),
+                            }))
+                          }
+                          className="p-1 text-zinc-500 hover:text-red-400"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setData((p) => ({
+                        ...p,
+                        quickSales: [
+                          ...p.quickSales,
+                          { id: `qs-${Date.now()}`, label: 'New Item', category: 'Other', price: 20 },
+                        ],
+                      }))
+                    }
+                    className="px-3 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-semibold inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Quick-Sale Button
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+                  {data.quickSales.map((qs) => (
+                    <button
+                      key={qs.id}
+                      type="button"
+                      onClick={() => handleQuickSale(qs.label, qs.category, qs.price)}
+                      className="p-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 hover:border-amber-500/60 text-left transition-colors"
+                    >
+                      <div className="text-xs font-bold text-white truncate">{qs.label}</div>
+                      <div className="text-xs font-mono text-emerald-400 font-semibold">${qs.price}</div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Custom Sale Form */}
+            <form
+              onSubmit={handleAddSale}
+              className="p-4 rounded-2xl bg-zinc-900/70 border border-zinc-800 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end text-xs"
+            >
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-zinc-400 mb-1">Date</label>
+                <input
+                  type="date"
+                  value={saleDate}
+                  onChange={(e) => setSaleDate(e.target.value)}
+                  className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5"
+                />
+              </div>
+              <div className="sm:col-span-4">
+                <label className="block text-[10px] text-zinc-400 mb-1">Item Description</label>
+                <input
+                  type="text"
+                  required
+                  value={saleDesc}
+                  onChange={(e) => setSaleDesc(e.target.value)}
+                  placeholder="e.g. Custom camping sign"
+                  className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-zinc-400 mb-1">Category</label>
+                <select
+                  value={saleCat}
+                  onChange={(e) => setSaleCat(e.target.value)}
+                  className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5"
+                >
+                  {['Signs', 'Bowls', 'Cutting Boards', 'Custom Furniture', 'Other'].map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-zinc-400 mb-1">Price ($)</label>
+                <input
+                  type="number"
+                  step={0.01}
+                  required
+                  value={salePrice}
+                  onChange={(e) => setSalePrice(e.target.value)}
+                  placeholder="40.00"
+                  className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5 font-mono"
+                />
+              </div>
+              <div className="sm:col-span-2 flex gap-1.5">
+                <label className="p-2 rounded-lg bg-zinc-950 border border-zinc-800 hover:border-zinc-600 cursor-pointer flex items-center justify-center" title="Attach Sale Photo">
+                  <Camera className={`w-4 h-4 ${salePhoto ? 'text-emerald-400' : 'text-zinc-400'}`} />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (f) setSalePhoto(await compressPhotoToDataUrl(f));
+                    }}
+                  />
+                </label>
+                <button
+                  type="submit"
+                  className="flex-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold flex items-center justify-center gap-1"
+                >
+                  <Plus className="w-4 h-4" /> Add
+                </button>
+              </div>
+            </form>
+
+            {/* Sales Table */}
+            <div className="rounded-2xl border border-zinc-800 overflow-hidden bg-zinc-900/40">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-zinc-900 text-zinc-400 uppercase text-[10px] border-b border-zinc-800">
+                    <tr>
+                      <th className="p-3">Date</th>
+                      <th className="p-3">Event / Market</th>
+                      <th className="p-3">Item</th>
+                      <th className="p-3">Category</th>
+                      <th className="p-3">Payment</th>
+                      <th className="p-3 text-right">Price</th>
+                      <th className="p-3 w-10"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-800/80">
+                    {data.sales.map((s) => (
+                      <tr key={s.id} className="hover:bg-zinc-900/60">
+                        <td className="p-3 font-mono text-zinc-400 whitespace-nowrap">{s.date}</td>
+                        <td className="p-3 text-zinc-300">{resolveEventLabel(s.eventId, s.marketLocation)}</td>
+                        <td className="p-3 font-medium text-white flex items-center gap-2">
+                          {s.photoDataUrl && (
+                            <img
+                              src={s.photoDataUrl}
+                              alt=""
+                              onClick={() => setLightboxPhoto(s.photoDataUrl!)}
+                              className="w-8 h-8 rounded object-cover border border-zinc-700 cursor-pointer hover:border-amber-400 shrink-0"
+                              title="Click to view full photo"
+                            />
+                          )}
+                          {s.itemDescription}
+                        </td>
+                        <td className="p-3 text-zinc-400">{s.category}</td>
+                        <td className="p-3 text-zinc-300">{s.paymentMethod}</td>
+                        <td className="p-3 text-right font-mono font-bold text-emerald-400">${s.price.toFixed(2)}</td>
+                        <td className="p-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setData((p) => ({ ...p, sales: p.sales.filter((x) => x.id !== s.id) }))}
+                            className="text-zinc-500 hover:text-red-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                    {data.sales.length === 0 && (
+                      <tr>
+                        <td colSpan={7} className="p-8 text-center text-zinc-500">
+                          No sales logged yet—use the 1-Tap Quick Sale buttons above or import your Sales CSV!
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 2. EXPENSES TAB ==================== */}
+        {subTab === 'expenses' && (
+          <div className="space-y-5">
+            {/* Category Breakdown Pills */}
+            {expTotalsByType.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {expTotalsByType.map(([type, amt]) => (
+                  <div
+                    key={type}
+                    className="px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs flex items-center gap-2"
+                  >
+                    <span className="text-zinc-400">{type}</span>
+                    <span className="font-mono font-bold text-red-400">${amt.toFixed(2)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <form
+              onSubmit={handleAddExpense}
+              className="p-4 rounded-2xl bg-zinc-900/70 border border-zinc-800 space-y-3 text-xs"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                <div className="sm:col-span-2">
+                  <label className="block text-[10px] text-zinc-400 mb-1">Date</label>
+                  <input
+                    type="date"
+                    value={expDate}
+                    onChange={(e) => setExpDate(e.target.value)}
+                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[10px] text-zinc-400 mb-1">Expense Type</label>
+                  <select
+                    value={expType}
+                    onChange={(e) => setExpType(e.target.value)}
+                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5"
+                  >
+                    {['Materials', 'Booth Fee', 'Tools', 'Shipping', 'Marketing', 'Other'].map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="block text-[10px] text-zinc-400 mb-1">Description</label>
+                  <input
+                    type="text"
+                    required
+                    value={expDesc}
+                    onChange={(e) => setExpDesc(e.target.value)}
+                    placeholder="e.g. Spar urethane, Jet drum sander"
+                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[10px] text-zinc-400 mb-1">Event (Optional)</label>
+                  <select
+                    value={expEventId}
+                    onChange={(e) => setExpEventId(e.target.value)}
+                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5"
+                  >
+                    <option value="">General Shop</option>
+                    {data.events.map((ev) => (
+                      <option key={ev.id} value={ev.id}>{ev.name} ({ev.startDate})</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-1">
+                  <label className="block text-[10px] text-zinc-400 mb-1">Amount $</label>
+                  <input
+                    type="number"
+                    step={0.01}
+                    required
+                    value={expAmount}
+                    onChange={(e) => setExpAmount(e.target.value)}
+                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5 font-mono"
+                  />
+                </div>
+                <div className="sm:col-span-2 flex gap-1.5">
+                  <label className="p-2 rounded-lg bg-zinc-950 border border-zinc-800 hover:border-zinc-600 cursor-pointer flex items-center justify-center" title="Attach Receipt / Tool Photo">
+                    <Camera className={`w-4 h-4 ${expReceipt ? 'text-emerald-400' : 'text-zinc-400'}`} />
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (f) setExpReceipt(await compressPhotoToDataUrl(f));
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    className="flex-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold flex items-center justify-center gap-1"
+                  >
+                    <Plus className="w-4 h-4" /> Add
+                  </button>
+                </div>
+              </div>
+
+              {/* Zero Double-Entry: Tools Expense -> Also Add to Assets! */}
+              {expType === 'Tools' && (
+                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center gap-3">
+                  <label className="flex items-center gap-2 text-xs text-amber-200 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={alsoAddAsset}
+                      onChange={(e) => setAlsoAddAsset(e.target.checked)}
+                      className="rounded accent-amber-500"
+                    />
+                    Also add to Shop Assets (no double entry!)
+                  </label>
+                  {alsoAddAsset && (
+                    <>
+                      <input
+                        type="text"
+                        value={assetBrand}
+                        onChange={(e) => setAssetBrand(e.target.value)}
+                        placeholder="Brand/Model (e.g. Jet 16/32)"
+                        className="rounded bg-zinc-950 border border-zinc-800 px-2 py-1 text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={assetSerial}
+                        onChange={(e) => setAssetSerial(e.target.value)}
+                        placeholder="Serial Number"
+                        className="rounded bg-zinc-950 border border-zinc-800 px-2 py-1 text-xs font-mono"
+                      />
+                    </>
+                  )}
+                </div>
+              )}
+            </form>
+
+            <div className="rounded-2xl border border-zinc-800 overflow-hidden bg-zinc-900/40">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-zinc-900 text-zinc-400 uppercase text-[10px] border-b border-zinc-800">
+                    <tr>
+                      <th className="p-3">Date</th>
+                      <th className="p-3">Type</th>
+                      <th className="p-3">Description</th>
+                      <th className="p-3">Event</th>
+                      <th className="p-3 text-right">Amount</th>
+                      <th className="p-3 w-10"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-800/80">
+                    {data.expenses.map((ex) => (
+                      <tr key={ex.id} className="hover:bg-zinc-900/60">
+                        <td className="p-3 font-mono text-zinc-400 whitespace-nowrap">{ex.date}</td>
+                        <td className="p-3">
+                          <span className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-200 text-[11px]">{ex.expenseType}</span>
+                        </td>
+                        <td className="p-3 text-white flex items-center gap-2">
+                          {ex.receiptPhotoDataUrl && (
+                            <img
+                              src={ex.receiptPhotoDataUrl}
+                              alt=""
+                              onClick={() => setLightboxPhoto(ex.receiptPhotoDataUrl!)}
+                              className="w-8 h-8 rounded object-cover border border-zinc-700 cursor-pointer hover:border-amber-400 shrink-0"
+                              title="Click to view receipt"
+                            />
+                          )}
+                          {ex.description}
+                        </td>
+                        <td className="p-3 text-zinc-400">{ex.eventId ? resolveEventLabel(ex.eventId) : '—'}</td>
+                        <td className="p-3 text-right font-mono font-bold text-red-400">${ex.amount.toFixed(2)}</td>
+                        <td className="p-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setData((p) => ({ ...p, expenses: p.expenses.filter((x) => x.id !== ex.id) }))}
+                            className="text-zinc-500 hover:text-red-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 3. MILEAGE TAB ==================== */}
+        {subTab === 'mileage' && (
+          <div className="space-y-5">
+            {/* 1-Tap Saved Round-Trips + IRS Rate */}
+            <div className="p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-sky-400">
+                  1-Tap Saved Round-Trip Destinations
+                </span>
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="text-zinc-400">IRS Rate ($/mi):</span>
+                  <NumericInput
+                    min={0}
+                    decimals={2}
+                    value={data.irsMileageRate}
+                    onChange={(val) => setData((p) => ({ ...p, irsMileageRate: val }))}
+                    className="w-16 rounded bg-zinc-950 border border-zinc-700 px-2 py-0.5 font-mono text-emerald-400"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {data.venues
+                  .filter((v) => v.defaultMiles > 0)
+                  .map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => handleQuickSavedTrip(v)}
+                      className="px-3 py-1.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 border border-zinc-700 text-xs text-zinc-200 flex items-center gap-1.5"
+                    >
+                      <Car className="w-3.5 h-3.5 text-sky-400" />
+                      {v.name} <span className="font-mono text-sky-300">({v.defaultMiles} mi)</span>
+                    </button>
+                  ))}
+              </div>
+            </div>
+
+            {/* Log Odometer or Direct Miles */}
+            <form
+              onSubmit={handleAddMileage}
+              className="p-4 rounded-2xl bg-zinc-900/70 border border-zinc-800 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end text-xs"
+            >
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-zinc-400 mb-1">Date</label>
+                <input type="date" value={miDate} onChange={(e) => setMiDate(e.target.value)} className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5" />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block text-[10px] text-zinc-400 mb-1">Destination / Purpose</label>
+                <input type="text" value={miDest} onChange={(e) => setMiDest(e.target.value)} placeholder="e.g. Lumberyard run" className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-zinc-400 mb-1">Start Odo</label>
+                <input type="number" value={miStart} onChange={(e) => setMiStart(e.target.value)} placeholder="195124" className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5 font-mono" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-zinc-400 mb-1">End Odo (opt.)</label>
+                <input type="number" value={miEnd} onChange={(e) => setMiEnd(e.target.value)} placeholder="Leave blank if out" className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5 font-mono" />
+              </div>
+              <div className="sm:col-span-1">
+                <label className="block text-[10px] text-zinc-400 mb-1">Or Miles</label>
+                <input type="number" step={0.1} value={miDirect} onChange={(e) => setMiDirect(e.target.value)} placeholder="21" className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5 font-mono" />
+              </div>
+              <div className="sm:col-span-2">
+                <button type="submit" className="w-full py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold flex items-center justify-center gap-1">
+                  <Plus className="w-4 h-4" /> Log Trip
+                </button>
+              </div>
+            </form>
+
+            <div className="rounded-2xl border border-zinc-800 overflow-hidden bg-zinc-900/40">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-zinc-900 text-zinc-400 uppercase text-[10px] border-b border-zinc-800">
+                    <tr>
+                      <th className="p-3">Date</th>
+                      <th className="p-3">Event / Destination</th>
+                      <th className="p-3">Odometer</th>
+                      <th className="p-3 text-right">Miles</th>
+                      <th className="p-3 text-right">Deduction</th>
+                      <th className="p-3 w-10"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-800/80">
+                    {data.mileage.map((m) => (
+                      <tr key={m.id} className="hover:bg-zinc-900/60">
+                        <td className="p-3 font-mono text-zinc-400">{m.date}</td>
+                        <td className="p-3 text-zinc-200">{resolveEventLabel(m.eventId, m.destination)}</td>
+                        <td className="p-3 font-mono text-zinc-400">
+                          {m.inProgress && m.startOdometer ? (
+                            <div className="flex items-center gap-1.5">
+                              <span>{m.startOdometer} →</span>
+                              <input
+                                type="number"
+                                placeholder="End odo"
+                                value={finishEndMap[m.id] || ''}
+                                onChange={(e) => setFinishEndMap((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                                className="w-24 rounded bg-zinc-950 border border-amber-500/60 px-1.5 py-0.5 text-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleFinishTrip(m.id, m.startOdometer!)}
+                                className="px-2 py-0.5 rounded bg-amber-500 text-zinc-950 font-bold text-[10px]"
+                              >
+                                Finish
+                              </button>
+                            </div>
+                          ) : m.startOdometer && m.endOdometer ? (
+                            `${m.startOdometer} → ${m.endOdometer}`
+                          ) : (
+                            'Direct entry'
+                          )}
+                        </td>
+                        <td className="p-3 text-right font-mono font-bold text-sky-400">
+                          {m.inProgress ? <span className="text-amber-400">In Progress</span> : `${m.miles} mi`}
+                        </td>
+                        <td className="p-3 text-right font-mono text-emerald-400">
+                          {m.inProgress ? '—' : `$${(m.miles * data.irsMileageRate).toFixed(2)}`}
+                        </td>
+                        <td className="p-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setData((p) => ({ ...p, mileage: p.mileage.filter((x) => x.id !== m.id) }))}
+                            className="text-zinc-500 hover:text-red-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 4. EVENTS & SAVED VENUES TAB ==================== */}
+        {subTab === 'events' && (
+          <div className="space-y-5">
+            {/* 1-Tap Start Market Day from Saved Venues */}
+            <div className="p-4 rounded-2xl bg-zinc-900/80 border border-amber-500/30 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400">
+                    1-Tap Start Market Day (Saved Venues)
+                  </h3>
+                  <p className="text-[11px] text-zinc-400">
+                    Creates today&apos;s event without re-typing recurring markets like Fryeburg Farmers Market!
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 text-[11px] text-zinc-300">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" checked={autoLogFee} onChange={(e) => setAutoLogFee(e.target.checked)} className="rounded accent-amber-500" />
+                    Auto-log Booth Fee
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" checked={autoLogMiles} onChange={(e) => setAutoLogMiles(e.target.checked)} className="rounded accent-amber-500" />
+                    Auto-log Round-Trip Miles
+                  </label>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {data.venues.map((v) => (
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => startMarketDayFromVenue(v)}
+                    className="p-3 rounded-xl bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 hover:border-amber-500/60 text-left transition-colors"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-white">{v.name}</span>
+                      {v.state && <span className="text-[10px] px-1.5 rounded bg-zinc-800 text-amber-300">{v.state}</span>}
+                    </div>
+                    <div className="text-[11px] text-zinc-400 mt-0.5">
+                      Fee: ${v.defaultBoothFee} • {v.defaultMiles > 0 ? `${v.defaultMiles} mi RT` : 'No travel'}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Add One-Off Event */}
+            <form
+              onSubmit={handleAddEvent}
+              className="p-4 rounded-2xl bg-zinc-900/70 border border-zinc-800 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end text-xs"
+            >
+              <div className="sm:col-span-3">
+                <label className="block text-[10px] text-zinc-400 mb-1">Event Name</label>
+                <input type="text" required value={evName} onChange={(e) => setEvName(e.target.value)} placeholder="e.g. Harvest Hills Craft Show" className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-zinc-400 mb-1">Date</label>
+                <input type="date" value={evDate} onChange={(e) => setEvDate(e.target.value)} className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5" />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block text-[10px] text-zinc-400 mb-1">Location</label>
+                <input type="text" value={evLoc} onChange={(e) => setEvLoc(e.target.value)} placeholder="Fryeburg, ME" className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5" />
+              </div>
+              <div className="sm:col-span-1">
+                <label className="block text-[10px] text-zinc-400 mb-1">State</label>
+                <select value={evState} onChange={(e) => setEvState(e.target.value as UsState)} className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-1.5 py-1.5">
+                  <option value="ME">ME</option>
+                  <option value="NH">NH</option>
+                  <option value="">—</option>
+                </select>
+              </div>
+              <div className="sm:col-span-1">
+                <label className="block text-[10px] text-zinc-400 mb-1">Fee $</label>
+                <input type="number" value={evFee} onChange={(e) => setEvFee(e.target.value)} className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5 font-mono" />
+              </div>
+              <div className="sm:col-span-2">
+                <button type="submit" className="w-full py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold flex items-center justify-center gap-1">
+                  <Plus className="w-4 h-4" /> Add Event
+                </button>
+              </div>
+            </form>
+
+            {/* Craft Fair Packing Checklist */}
+            <div className="p-4 rounded-2xl bg-zinc-900/70 border border-zinc-800 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-bold uppercase tracking-wider text-sky-400">
+                    Craft Fair Packing Checklist ({packItems.filter((i) => i.done).length}/{packItems.length} packed)
+                  </h3>
+                  <p className="text-[11px] text-zinc-400">
+                    Check off gear as you load the truck—hit Reset before the next show!
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPackItems((prev) => prev.map((x) => ({ ...x, done: false })))}
+                  className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-200 font-medium"
+                >
+                  Reset All for Next Show
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {packItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border transition-colors ${
+                      item.done
+                        ? 'bg-emerald-500/10 border-emerald-500/30 text-zinc-400 line-through'
+                        : 'bg-zinc-950 border-zinc-800 text-zinc-200'
+                    }`}
+                  >
+                    <label className="flex items-center gap-2 cursor-pointer flex-1">
+                      <input
+                        type="checkbox"
+                        checked={item.done}
+                        onChange={() =>
+                          setPackItems((prev) =>
+                            prev.map((x) => (x.id === item.id ? { ...x, done: !x.done } : x))
+                          )
+                        }
+                        className="rounded accent-emerald-500"
+                      />
+                      <span>{item.text}</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setPackItems((prev) => prev.filter((x) => x.id !== item.id))}
+                      className="text-zinc-600 hover:text-red-400"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex gap-2 pt-1">
+                <input
+                  type="text"
+                  value={newPackText}
+                  onChange={(e) => setNewPackText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && newPackText.trim()) {
+                      e.preventDefault();
+                      setPackItems((prev) => [...prev, { id: `pk-${Date.now()}`, text: newPackText.trim(), done: false }]);
+                      setNewPackText('');
+                    }
+                  }}
+                  placeholder="Add item (e.g. Extra Keychain Rack)..."
+                  className="flex-1 rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1 text-xs focus:border-amber-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!newPackText.trim()) return;
+                    setPackItems((prev) => [...prev, { id: `pk-${Date.now()}`, text: newPackText.trim(), done: false }]);
+                    setNewPackText('');
+                  }}
+                  className="px-3 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 font-semibold"
+                >
+                  + Add
+                </button>
+              </div>
+            </div>
+
+            {/* Events List with Per-Event Profit */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {data.events.map((ev) => {
+                const evSales = data.sales.filter((s) => s.eventId === ev.id).reduce((sum, s) => sum + s.price, 0);
+                const net = evSales - (ev.boothFee || 0);
+                return (
+                  <div key={ev.id} className="p-3.5 rounded-xl bg-zinc-900/60 border border-zinc-800 flex items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-bold text-white flex items-center gap-2">
+                        <span className="truncate">{ev.name}</span>
+                        {ev.state && <span className="text-[10px] px-1.5 rounded bg-zinc-800 text-amber-300">{ev.state}</span>}
+                      </div>
+                      <div className="text-[11px] text-zinc-400">
+                        {ev.startDate} {ev.location ? `• ${ev.location}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <div className="text-right font-mono">
+                        <div className="text-emerald-400 font-bold">${evSales.toFixed(0)} sales</div>
+                        <div className="text-[10px] text-zinc-400">Fee ${ev.boothFee} • Net ${net.toFixed(0)}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setData((p) => ({ ...p, events: p.events.filter((x) => x.id !== ev.id) }))}
+                        className="text-zinc-500 hover:text-red-400"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 5. ASSETS TAB ==================== */}
+        {subTab === 'assets' && (
+          <div className="space-y-5">
+            <form
+              onSubmit={handleAddAsset}
+              className="p-4 rounded-2xl bg-zinc-900/70 border border-zinc-800 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end text-xs"
+            >
+              <div className="sm:col-span-3">
+                <label className="block text-[10px] text-zinc-400 mb-1">Tool Name</label>
+                <input type="text" required value={astName} onChange={(e) => setAstName(e.target.value)} placeholder="e.g. Drum sander" className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-zinc-400 mb-1">Brand / Model</label>
+                <input type="text" value={astBrand} onChange={(e) => setAstBrand(e.target.value)} placeholder="Jet" className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-zinc-400 mb-1">Serial #</label>
+                <input type="text" value={astSerial} onChange={(e) => setAstSerial(e.target.value)} placeholder="08507" className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5 font-mono" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-zinc-400 mb-1">Date Purchased</label>
+                <input type="date" value={astDate} onChange={(e) => setAstDate(e.target.value)} className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5" />
+              </div>
+              <div className="sm:col-span-1">
+                <label className="block text-[10px] text-zinc-400 mb-1">Price $</label>
+                <input type="number" value={astPrice} onChange={(e) => setAstPrice(e.target.value)} placeholder="600" className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5 font-mono" />
+              </div>
+              <div className="sm:col-span-2 flex gap-1.5">
+                <label className="p-2 rounded-lg bg-zinc-950 border border-zinc-800 cursor-pointer flex items-center justify-center" title="Attach Tool Photo">
+                  <Camera className={`w-4 h-4 ${astPhoto ? 'text-emerald-400' : 'text-zinc-400'}`} />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (f) setAstPhoto(await compressPhotoToDataUrl(f));
+                    }}
+                  />
+                </label>
+                <button type="submit" className="flex-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold">
+                  + Add
+                </button>
+              </div>
+            </form>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {data.assets.map((a) => (
+                <div key={a.id} className="p-3.5 rounded-2xl bg-zinc-900/70 border border-zinc-800 flex gap-3 items-center">
+                  <label className="w-16 h-16 rounded-xl bg-zinc-950 border border-zinc-800 overflow-hidden flex items-center justify-center shrink-0 cursor-pointer hover:border-amber-500/60" title="Click to add/replace photo">
+                    {a.photoDataUrl ? (
+                      <img src={a.photoDataUrl} alt={a.toolName} className="w-full h-full object-cover" />
+                    ) : (
+                      <Camera className="w-5 h-5 text-zinc-600" />
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        const url = await compressPhotoToDataUrl(f);
+                        setData((p) => ({
+                          ...p,
+                          assets: p.assets.map((x) => (x.id === a.id ? { ...x, photoDataUrl: url } : x)),
+                        }));
+                      }}
+                    />
+                  </label>
+                  <div className="flex-1 min-w-0 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-white truncate">{a.toolName}</span>
+                      <span className="font-mono font-bold text-amber-400">${a.purchasePrice.toFixed(2)}</span>
+                    </div>
+                    <div className="text-[11px] text-zinc-400 truncate">
+                      {a.brandModel || '—'} {a.serialNumber ? `• SN: ${a.serialNumber}` : ''}
+                    </div>
+                    <div className="flex items-center justify-between mt-1.5">
+                      <select
+                        value={a.status}
+                        onChange={(e) =>
+                          setData((p) => ({
+                            ...p,
+                            assets: p.assets.map((x) =>
+                              x.id === a.id ? { ...x, status: e.target.value as AssetStatus } : x
+                            ),
+                          }))
+                        }
+                        className="bg-zinc-950 border border-zinc-800 rounded px-1.5 py-0.5 text-[10px] text-zinc-300"
+                      >
+                        <option value="Good">Good</option>
+                        <option value="Needs Repair">Needs Repair</option>
+                        <option value="Sold">Sold</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => setData((p) => ({ ...p, assets: p.assets.filter((x) => x.id !== a.id) }))}
+                        className="text-zinc-500 hover:text-red-400"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 6. PORTFOLIO TAB ==================== */}
+        {subTab === 'portfolio' && (
+          <div className="space-y-5">
+            <form
+              onSubmit={handleAddPortfolio}
+              className="p-4 rounded-2xl bg-zinc-900/70 border border-zinc-800 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end text-xs"
+            >
+              <div className="sm:col-span-3">
+                <label className="block text-[10px] text-zinc-400 mb-1">Item Name</label>
+                <input type="text" required value={portName} onChange={(e) => setPortName(e.target.value)} placeholder="e.g. Custom Chess Table" className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-zinc-400 mb-1">Category</label>
+                <select value={portCat} onChange={(e) => setPortCat(e.target.value)} className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5">
+                  {['Custom Furniture', 'Custom Signs', 'Cutting Boards', 'Laser / Ornaments', 'Other'].map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-zinc-400 mb-1">Starting Price $</label>
+                <input type="number" value={portPrice} onChange={(e) => setPortPrice(e.target.value)} placeholder="350" className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5 font-mono" />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block text-[10px] text-zinc-400 mb-1">Description</label>
+                <input type="text" value={portDesc} onChange={(e) => setPortDesc(e.target.value)} placeholder="Maple and Walnut..." className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5" />
+              </div>
+              <div className="sm:col-span-2 flex gap-1.5">
+                <label className="p-2 rounded-lg bg-zinc-950 border border-zinc-800 cursor-pointer flex items-center justify-center" title="Attach Portfolio Photo">
+                  <Camera className={`w-4 h-4 ${portPhoto ? 'text-emerald-400' : 'text-zinc-400'}`} />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (f) setPortPhoto(await compressPhotoToDataUrl(f));
+                    }}
+                  />
+                </label>
+                <button type="submit" className="flex-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold">
+                  + Add
+                </button>
+              </div>
+            </form>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {data.portfolio.map((p) => (
+                <div key={p.id} className="rounded-2xl bg-zinc-900/70 border border-zinc-800 overflow-hidden flex flex-col">
+                  <label className="h-44 bg-zinc-950 flex items-center justify-center cursor-pointer relative group">
+                    {p.photoDataUrl ? (
+                      <img src={p.photoDataUrl} alt={p.itemName} className="w-full h-full object-cover" />
+                    ) : (
+                      <div className="text-center text-zinc-600 text-xs space-y-1">
+                        <Camera className="w-6 h-6 mx-auto" />
+                        <span>Click to add photo</span>
+                      </div>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        const url = await compressPhotoToDataUrl(f);
+                        setData((prev) => ({
+                          ...prev,
+                          portfolio: prev.portfolio.map((x) => (x.id === p.id ? { ...x, photoDataUrl: url } : x)),
+                        }));
+                      }}
+                    />
+                  </label>
+                  <div className="p-3.5 space-y-1 flex-1 flex flex-col justify-between text-xs">
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-bold text-white text-sm">{p.itemName}</span>
+                        <span className="font-mono font-bold text-amber-400 shrink-0">From ${p.startingPrice}</span>
+                      </div>
+                      <span className="inline-block text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 mt-1">
+                        {p.category}
+                      </span>
+                      {p.description && <p className="text-zinc-400 mt-1.5 text-[11px]">{p.description}</p>}
+                    </div>
+                    <div className="pt-2 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setData((prev) => ({ ...prev, portfolio: prev.portfolio.filter((x) => x.id !== p.id) }))}
+                        className="text-zinc-500 hover:text-red-400"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 7. IMPORT / EXPORT CSV TAB ==================== */}
+        {subTab === 'import' && (
+          <div className="space-y-5">
+            {/* BULK PHOTO MATCHER FOR APPSHEET IMAGES */}
+            <div className="p-5 rounded-2xl bg-zinc-900/80 border border-sky-500/40 space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-sky-300 flex items-center gap-2">
+                  <Camera className="w-4 h-4" />
+                  1-Click Bulk Photo Matcher (AppSheet Drive Folders)
+                </h3>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Because AppSheet names every photo with its exact row ID (like{' '}
+                  <code>39b14776.Photo.205310.jpg</code>), just select all photos from your downloaded{' '}
+                  <strong>Portfolio_Images</strong>, <strong>Assets_Images</strong>, <strong>Sales_Images</strong>, or{' '}
+                  <strong>Expenses_Images</strong> folders—this automatically snaps every photo onto the exact right
+                  record!
+                </p>
+              </div>
+
+              <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-zinc-950 text-xs font-bold cursor-pointer transition-colors">
+                <Camera className="w-4 h-4" />
+                {isMatchingPhotos ? 'Matching & Compressing Photos...' : 'Select AppSheet Photos to Auto-Match (Multi-Select)'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  disabled={isMatchingPhotos}
+                  className="hidden"
+                  onChange={(e) => {
+                    void handleBulkMatchPhotos(e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+
+            {/* FASTEST: Direct Copy & Paste from Google Sheets (Ctrl+A -> Ctrl+C -> Ctrl+V) */}
+            <div className="p-5 rounded-2xl bg-zinc-900/80 border border-amber-500/40 space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-amber-300">
+                  Fastest: Copy &amp; Paste Straight from Google Sheets (No Downloads!)
+                </h3>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  In Google Sheets, click any cell in a tab, press <strong>Ctrl+A</strong> then <strong>Ctrl+C</strong>,
+                  pick the matching sheet below, press <strong>Ctrl+V</strong> in the box, and click{' '}
+                  <strong>Import Pasted Rows</strong>! <em>(Paste Events first so Sales &amp; Mileage match Event Names!)</em>
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 text-xs">
+                {(
+                  [
+                    ['events', '1. Events'],
+                    ['sales', '2. Sales'],
+                    ['expenses', '3. Expenses'],
+                    ['mileage', '4. Mileage'],
+                    ['assets', '5. Assets'],
+                    ['portfolio', '6. Portfolio'],
+                  ] as [SheetImportKind, string][]
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setPasteKind(k)}
+                    className={`px-3 py-1.5 rounded-lg border font-semibold transition-colors ${
+                      pasteKind === k
+                        ? 'bg-amber-500 text-zinc-950 border-amber-400'
+                        : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <textarea
+                rows={4}
+                value={pasteText}
+                onChange={(e) => setPasteText(e.target.value)}
+                placeholder={`Click here and press Ctrl+V to paste your ${pasteKind.toUpperCase()} tab from Google Sheets (including Row 1 headers)...`}
+                className="w-full rounded-xl bg-zinc-950 border border-zinc-800 focus:border-amber-500 focus:outline-none p-3 text-xs font-mono text-zinc-200 placeholder:text-zinc-500"
+              />
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-zinc-500">
+                  Auto-detects Google Sheets tabs, cleans $ signs &amp; dates, fixes negative mileage, and avoids duplicates.
+                </span>
+                <button
+                  type="button"
+                  disabled={!pasteText.trim()}
+                  onClick={handlePasteImport}
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-zinc-950 text-xs font-bold shrink-0"
+                >
+                  Import Pasted {pasteKind.charAt(0).toUpperCase() + pasteKind.slice(1)}
+                </button>
+              </div>
+
+              {importLog.length > 0 && (
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-1 text-xs text-emerald-300">
+                  {importLog.map((line, i) => (
+                    <div key={i}>{line}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="p-5 rounded-2xl bg-zinc-900/70 border border-zinc-800 space-y-4">
+              <div>
+                <h3 className="text-sm font-bold text-white">Or Upload Downloaded CSV Files</h3>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Prefer files? Download any sheet via <strong>File → Download → .csv</strong> and pick it below.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                {(
+                  [
+                    ['events', '1. Import Events CSV', 'Resolves Event IDs & builds Saved Venues'],
+                    ['sales', '2. Import Sales CSV', 'Cleans $ prices & links ME/NH state'],
+                    ['expenses', '3. Import Expenses CSV', 'Materials, Booth Fees & Tools'],
+                    ['mileage', '4. Import Mileage CSV', 'Auto-fixes negative/blank end odometer!'],
+                    ['assets', '5. Import Assets CSV', 'Shop tools & serial numbers'],
+                    ['portfolio', '6. Import Portfolio CSV', 'Item catalog & starting prices'],
+                  ] as [SheetImportKind, string, string][]
+                ).map(([kind, title, desc]) => (
+                  <label
+                    key={kind}
+                    className="p-3.5 rounded-xl bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 hover:border-amber-500/60 cursor-pointer flex items-center gap-3 transition-colors"
+                  >
+                    <Upload className="w-5 h-5 text-amber-400 shrink-0" />
+                    <div>
+                      <div className="font-bold text-zinc-100">{title}</div>
+                      <div className="text-[11px] text-zinc-400">{desc}</div>
+                    </div>
+                    <input
+                      type="file"
+                      accept=".csv,text/csv"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleCsvFile(kind, f);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                ))}
+              </div>
+
+              {importLog.length > 0 && (
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-1 text-xs text-emerald-300">
+                  {importLog.map((line, i) => (
+                    <div key={i}>{line}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Accountant-Ready Year-End Tax Reports & Clean CSVs */}
+            <div className="p-5 rounded-2xl bg-zinc-900/80 border border-emerald-500/35 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-emerald-300 flex items-center gap-1.5">
+                    <FileText className="w-4 h-4" />
+                    Clean Year-End Tax Reports &amp; CSV Exports
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Year-filtered, chronological, formatted to <code>$0.00</code>, with ME (5.5%) vs. NH (0%) sales tax
+                    summaries and Totals rows at the bottom.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="text-zinc-400">Tax Year:</span>
+                  <select
+                    value={taxYear}
+                    onChange={(e) => setTaxYear(e.target.value)}
+                    className="bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1 font-semibold text-amber-300"
+                  >
+                    {taxYears.map((yr) => (
+                      <option key={yr} value={yr}>
+                        {yr === 'All' ? 'All Years' : yr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => openPrintableTaxReport(data, taxYear)}
+                  className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-bold inline-flex items-center gap-2 shadow-md shadow-emerald-500/20"
+                >
+                  <FileText className="w-4 h-4" />
+                  Open Printable / PDF Tax Summary ({taxYear})
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2 text-xs pt-1">
+                <button
+                  type="button"
+                  onClick={() => exportCleanSalesTaxCsv(data, taxYear)}
+                  className="px-3.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 font-semibold flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5 text-emerald-400" /> Sales Tax CSV ({taxYear})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportCleanExpensesCsv(data, taxYear)}
+                  className="px-3.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 font-semibold flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5 text-red-400" /> Expenses CSV ({taxYear})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportCleanMileageCsv(data, taxYear)}
+                  className="px-3.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 font-semibold flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5 text-sky-400" /> Mileage Log CSV ({taxYear})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportCleanAssetsCsv(data, taxYear)}
+                  className="px-3.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 font-semibold flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5 text-amber-400" /> Assets CSV ({taxYear})
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+      {/* Full-Size Photo / Receipt Lightbox Modal */}
+      {lightboxPhoto && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setLightboxPhoto(null)}
+        >
+          <img
+            src={lightboxPhoto}
+            alt="Full preview"
+            className="max-w-full max-h-[88vh] rounded-xl shadow-2xl border border-zinc-700"
+          />
+        </div>
+      )}
+    </div>
+  );
+}

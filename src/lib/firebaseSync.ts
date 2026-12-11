@@ -1,0 +1,226 @@
+import { initializeApp } from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut,
+  onAuthStateChanged,
+  type User,
+} from 'firebase/auth';
+import {
+  getFirestore,
+  collection,
+  doc,
+  getDocs,
+  getDoc,
+  setDoc,
+  deleteDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import { EMPTY_BUSINESS_DATA, type BusinessData } from '../types/business';
+import type { ShopOrder } from '../types/shop';
+
+export const ALLOWED_OWNER_EMAIL = 'djdshep@gmail.com';
+
+const firebaseConfig = {
+  projectId: 'shepscw',
+  appId: '1:1090243056217:web:ee627f7f0722f138319748',
+  storageBucket: 'shepscw.firebasestorage.app',
+  apiKey: 'AIzaSyDjBUG8xjh5PyOpxeq-URbcyEJ_5m0n_KU',
+  authDomain: 'shepscw.firebaseapp.com',
+  messagingSenderId: '1090243056217',
+};
+
+const app = initializeApp(firebaseConfig);
+export const auth = getAuth(app);
+export const db = getFirestore(app);
+const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export function subscribeToAuth(cb: (user: User | null) => void) {
+  return onAuthStateChanged(auth, cb);
+}
+
+export async function signInWithGoogleOwner(): Promise<User> {
+  const result = await signInWithPopup(auth, googleProvider);
+  const email = (result.user.email || '').toLowerCase();
+  if (email !== ALLOWED_OWNER_EMAIL) {
+    await signOut(auth);
+    throw new Error(`Access restricted to ${ALLOWED_OWNER_EMAIL}. Signed out of ${email}.`);
+  }
+  return result.user;
+}
+
+export async function signOutOwner(): Promise<void> {
+  await signOut(auth);
+}
+
+/** Strip undefined fields recursively so Firestore setDoc never throws on undefined properties */
+function cleanForFirestore<T>(obj: T): T {
+  return JSON.parse(JSON.stringify(obj)) as T;
+}
+
+/**
+ * Load all collections from Cloud Firestore.
+ * Returns null if Firestore has never been initialized yet (allowing automatic 1st-login migration from localStorage!).
+ */
+export async function loadAllFromFirestore(): Promise<{
+  business: BusinessData;
+  orders: ShopOrder[];
+  isEmptyCloud: boolean;
+}> {
+  const [settingsSnap, eventsSnap, salesSnap, expSnap, miSnap, astSnap, portSnap, ordSnap] = await Promise.all([
+    getDoc(doc(db, 'settings', 'config')),
+    getDocs(collection(db, 'events')),
+    getDocs(collection(db, 'sales')),
+    getDocs(collection(db, 'expenses')),
+    getDocs(collection(db, 'mileage')),
+    getDocs(collection(db, 'assets')),
+    getDocs(collection(db, 'portfolio')),
+    getDocs(collection(db, 'orders')),
+  ]);
+
+  const events = eventsSnap.docs.map((d) => d.data() as BusinessData['events'][number]);
+  const sales = salesSnap.docs.map((d) => d.data() as BusinessData['sales'][number]);
+  const expenses = expSnap.docs.map((d) => d.data() as BusinessData['expenses'][number]);
+  const mileage = miSnap.docs.map((d) => d.data() as BusinessData['mileage'][number]);
+  const assets = astSnap.docs.map((d) => d.data() as BusinessData['assets'][number]);
+  const portfolio = portSnap.docs.map((d) => d.data() as BusinessData['portfolio'][number]);
+  const orders = ordSnap.docs.map((d) => d.data() as ShopOrder);
+
+  events.sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
+  sales.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  expenses.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  mileage.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  orders.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+
+  const isEmptyCloud =
+    !settingsSnap.exists() &&
+    events.length === 0 &&
+    sales.length === 0 &&
+    expenses.length === 0 &&
+    mileage.length === 0 &&
+    assets.length === 0 &&
+    portfolio.length === 0 &&
+    orders.length === 0;
+
+  const cfg = settingsSnap.exists() ? (settingsSnap.data() as Partial<BusinessData>) : {};
+
+  return {
+    isEmptyCloud,
+    business: {
+      ...EMPTY_BUSINESS_DATA,
+      venues: cfg.venues ?? EMPTY_BUSINESS_DATA.venues,
+      quickSales: cfg.quickSales ?? EMPTY_BUSINESS_DATA.quickSales,
+      irsMileageRate: cfg.irsMileageRate ?? EMPTY_BUSINESS_DATA.irsMileageRate,
+      events,
+      sales,
+      expenses,
+      mileage,
+      assets,
+      portfolio,
+    },
+    orders,
+  };
+}
+
+/**
+ * Diff-sync a single Firestore collection (only writes changed/new docs and deletes removed docs).
+ */
+async function syncCollection<T extends { id: string }>(
+  colName: string,
+  prevItems: T[],
+  nextItems: T[]
+): Promise<void> {
+  const prevMap = new Map(prevItems.map((i) => [i.id, JSON.stringify(i)]));
+  const nextIds = new Set(nextItems.map((i) => i.id));
+
+  const toWrite: T[] = [];
+  for (const item of nextItems) {
+    const serialized = JSON.stringify(item);
+    if (prevMap.get(item.id) !== serialized) {
+      toWrite.push(item);
+    }
+  }
+
+  const toDelete: string[] = [];
+  for (const prev of prevItems) {
+    if (!nextIds.has(prev.id)) toDelete.push(prev.id);
+  }
+
+  if (toWrite.length === 0 && toDelete.length === 0) return;
+
+  // Firestore batches support up to 500 ops; chunk safely at 200 (also respects payload size with photos)
+  const ops: (() => Promise<void>)[] = [];
+  for (let i = 0; i < toWrite.length; i += 25) {
+    const slice = toWrite.slice(i, i + 25);
+    ops.push(async () => {
+      const batch = writeBatch(db);
+      for (const item of slice) {
+        batch.set(doc(db, colName, item.id), cleanForFirestore(item));
+      }
+      await batch.commit();
+    });
+  }
+  for (const id of toDelete) {
+    ops.push(() => deleteDoc(doc(db, colName, id)));
+  }
+
+  for (const fn of ops) {
+    await fn();
+  }
+}
+
+/**
+ * Syncs all changed BusinessData + Orders to Cloud Firestore.
+ */
+export async function syncStateToFirestore(
+  prevBusiness: BusinessData | null,
+  nextBusiness: BusinessData,
+  prevOrders: ShopOrder[] | null,
+  nextOrders: ShopOrder[]
+): Promise<void> {
+  const basePrev = prevBusiness ?? {
+    ...EMPTY_BUSINESS_DATA,
+    venues: [],
+    quickSales: [],
+    events: [],
+    sales: [],
+    expenses: [],
+    mileage: [],
+    assets: [],
+    portfolio: [],
+  };
+
+  // Sync settings doc if venues, quickSales, or mileageRate changed
+  const prevCfg = JSON.stringify({
+    venues: basePrev.venues,
+    quickSales: basePrev.quickSales,
+    irsMileageRate: basePrev.irsMileageRate,
+  });
+  const nextCfg = JSON.stringify({
+    venues: nextBusiness.venues,
+    quickSales: nextBusiness.quickSales,
+    irsMileageRate: nextBusiness.irsMileageRate,
+  });
+  if (!prevBusiness || prevCfg !== nextCfg) {
+    await setDoc(
+      doc(db, 'settings', 'config'),
+      cleanForFirestore({
+        venues: nextBusiness.venues,
+        quickSales: nextBusiness.quickSales,
+        irsMileageRate: nextBusiness.irsMileageRate,
+      })
+    );
+  }
+
+  await Promise.all([
+    syncCollection('events', basePrev.events, nextBusiness.events),
+    syncCollection('sales', basePrev.sales, nextBusiness.sales),
+    syncCollection('expenses', basePrev.expenses, nextBusiness.expenses),
+    syncCollection('mileage', basePrev.mileage, nextBusiness.mileage),
+    syncCollection('assets', basePrev.assets, nextBusiness.assets),
+    syncCollection('portfolio', basePrev.portfolio, nextBusiness.portfolio),
+    syncCollection('orders', prevOrders ?? [], nextOrders),
+  ]);
+}
