@@ -4,6 +4,7 @@ import {
   getCachedOpentypeFont,
   type FontEntry,
 } from './fontLibrary';
+import { normalizeCutSvgForC180 } from './c180SvgExport';
 
 export const PT_PER_INCH = 72;
 export const PT_PER_MM = 72 / 25.4;
@@ -759,14 +760,27 @@ export function buildC180SheetSvg(
     )
     .join('\n');
 
-  const cutGroups = placements
+  const illustratorCutGroups = placements
+    .map((p) => {
+      const normalized = normalizeCutSvgForC180(p.item.cutInnerSvg, '      ');
+      if (!normalized) return '';
+      return `    <g transform="translate(${p.x.toFixed(2)}, ${p.y.toFixed(2)})">\n${normalized}\n    </g>`;
+    })
+    .filter(Boolean)
+    .join('\n');
+
+  const previewCutGroups = placements
     .map(
       (p) =>
         `    <g transform="translate(${p.x.toFixed(2)}, ${p.y.toFixed(2)})">${p.item.cutInnerSvg}</g>`
     )
     .join('\n');
 
-  // Exact Adobe Illustrator SVG 1.1 (0.001pt hairline RGB Red Cut)
+  // Exact Adobe Illustrator SVG 1.1 for GCC LaserPro C180 (Manual Color Fill mode):
+  // - Exact physical dimensions in inches with matching 72pt/in viewBox
+  // - <g id="Engrave"> first, <g id="Cut"> second
+  // - Separate <path> elements in Cut (inner holes first, outer perimeter last)
+  // - Explicit fill="none" stroke="rgb(255, 0, 0)" stroke-width="0.001pt" stroke-miterlimit="10" on every cut <path>
   const illustratorSvg = `<?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="${sheetWidthIn.toFixed(
     4
@@ -776,8 +790,8 @@ export function buildC180SheetSvg(
   <g id="Engrave" fill="#000000" stroke="none">
 ${engraveGroups}
   </g>
-  <g id="Cut" fill="none" stroke="#FF0000" stroke-width="0.001" stroke-linecap="round" stroke-linejoin="round">
-${cutGroups}
+  <g id="Cut">
+${illustratorCutGroups}
   </g>
 </svg>`;
 
@@ -792,7 +806,7 @@ ${engraveGroups}
   <g id="Cut" fill="none" stroke="#DC2626" stroke-width="${previewCutStroke.toFixed(
     2
   )}" stroke-linecap="round" stroke-linejoin="round">
-${cutGroups}
+${previewCutGroups}
   </g>
 </svg>`;
 

@@ -37,6 +37,7 @@ import {
   Loader2,
   Printer,
   Camera,
+  FilePlus2,
 } from 'lucide-react';
 import HelpModal from '../components/HelpModal';
 import SliderNumber from '../components/SliderNumber';
@@ -761,6 +762,35 @@ export default function LaserStudio() {
     setSelectedOverlayId(merged.id);
   };
 
+  const handleNewDesign = () => {
+    const hasWork =
+      imageSrc !== BLANK_CANVAS_URL ||
+      overlays.length > 0 ||
+      (settings.eraserStrokes?.length ?? 0) > 0 ||
+      (settings.cutoutPolygon?.length ?? 0) > 0;
+    if (
+      hasWork &&
+      !window.confirm('Start a new blank design? Current canvas art, overlays, and adjustments will be cleared.')
+    ) {
+      return;
+    }
+    setImageSrc(BLANK_CANVAS_URL);
+    setImageName('c180-design');
+    setOriginalBeforeBgRemove(null);
+    setAiBgStatus(null);
+    setAiError(null);
+    setOverlays([]);
+    setSelectedOverlayId(null);
+    setCheckedShapeIds([]);
+    setArtboardTool('move');
+    setLivePoints([]);
+    setZoomPct(100);
+    setPast([]);
+    setFuture([]);
+    setSettings(DEFAULT_SETTINGS);
+    setLeftTab('upload');
+  };
+
   const handleBlankCanvas = () => {
     pushHistory();
     setImageSrc(BLANK_CANVAS_URL);
@@ -1170,11 +1200,20 @@ export default function LaserStudio() {
               <Redo2 className="w-3.5 h-3.5" />
             </button>
           </div>
-          <div className="hidden sm:inline-flex rounded-lg border border-zinc-700 overflow-hidden bg-zinc-800">
+          <div className="inline-flex rounded-lg border border-zinc-700 overflow-hidden bg-zinc-800">
+            <button
+              type="button"
+              onClick={handleNewDesign}
+              className="px-2 py-1.5 text-xs font-medium text-zinc-300 hover:text-white hover:bg-zinc-700 flex items-center gap-1 transition-colors cursor-pointer"
+              title="Start a clean new blank design"
+            >
+              <FilePlus2 className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">New</span>
+            </button>
             <button
               type="button"
               onClick={handleSaveProject}
-              className="px-2 py-1.5 text-xs font-medium text-zinc-300 hover:text-white hover:bg-zinc-700 flex items-center gap-1 transition-colors"
+              className="hidden sm:flex px-2 py-1.5 text-xs font-medium text-zinc-300 hover:text-white hover:bg-zinc-700 border-l border-zinc-700 items-center gap-1 transition-colors"
               title="Save Project Template (.c180.json)"
             >
               <Save className="w-3.5 h-3.5" />
@@ -1183,7 +1222,7 @@ export default function LaserStudio() {
             <button
               type="button"
               onClick={() => projectInputRef.current?.click()}
-              className="px-2 py-1.5 text-xs font-medium text-zinc-300 hover:text-white hover:bg-zinc-700 border-l border-zinc-700 flex items-center gap-1 transition-colors"
+              className="hidden sm:flex px-2 py-1.5 text-xs font-medium text-zinc-300 hover:text-white hover:bg-zinc-700 border-l border-zinc-700 items-center gap-1 transition-colors"
               title="Open Saved Project Template (.c180.json)"
             >
               <FolderOpen className="w-3.5 h-3.5" />

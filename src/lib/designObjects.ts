@@ -290,7 +290,7 @@ export function renderOverlaysToSvg(
       const y = cy - h / 2;
       engraveMarkup.push(
         wrapRotate(
-          `    <image x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" preserveAspectRatio="none" xlink:href="${item.processedDataUrl}" />`,
+          `    <image x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" preserveAspectRatio="none" image-rendering="pixelated" xlink:href="${item.processedDataUrl}" />`,
           item.rotationDeg,
           cx,
           cy

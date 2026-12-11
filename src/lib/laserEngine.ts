@@ -1,5 +1,6 @@
 import { renderOverlaysToSvg, type DesignOverlay } from './designObjects';
 import { BUILTIN_FONTS, type FontEntry } from './fontLibrary';
+import { normalizeCutSvgForC180 } from './c180SvgExport';
 
 export type ProcessingMode = 'vector' | 'photo-sketch' | 'photo-dither';
 export type DitherAlgo = 'stucki' | 'atkinson' | 'jarvis' | 'floyd';
@@ -749,10 +750,19 @@ function ditherToDataUrl(
       const finalVal = invert ? 255 - newVal : newVal;
 
       const p = idx * 4;
-      out[p] = finalVal;
-      out[p + 1] = finalVal;
-      out[p + 2] = finalVal;
-      out[p + 3] = 255;
+      if (finalVal === 0) {
+        // Engraved dither dot: pure black, fully opaque
+        out[p] = 0;
+        out[p + 1] = 0;
+        out[p + 2] = 0;
+        out[p + 3] = 255;
+      } else {
+        // Un-engraved background: fully transparent (no white pixels)
+        out[p] = 0;
+        out[p + 1] = 0;
+        out[p + 2] = 0;
+        out[p + 3] = 0;
+      }
 
       const add = (dx: number, dy: number, weight: number) => {
         const nx = x + dx * dir;
@@ -1184,8 +1194,8 @@ export function processImageForLaser(
       ornamentGeom
     );
     const ditherUrl = ditherToDataUrl(dGray, dw, dh, settings.ditherAlgo, settings.invert);
-    // Use SVG 1.1 xlink:href + preserveAspectRatio so Adobe Illustrator loads embedded raster images reliably
-    engraveContent = `    <image x="${offsetX.toFixed(2)}" y="${offsetY.toFixed(2)}" width="${artW.toFixed(2)}" height="${artH.toFixed(2)}" preserveAspectRatio="none" xlink:href="${ditherUrl}" />`;
+    // Use SVG 1.1 xlink:href + preserveAspectRatio + pixelated rendering so Illustrator keeps crisp 1-bit dots
+    engraveContent = `    <image x="${offsetX.toFixed(2)}" y="${offsetY.toFixed(2)}" width="${artW.toFixed(2)}" height="${artH.toFixed(2)}" preserveAspectRatio="none" image-rendering="pixelated" xlink:href="${ditherUrl}" />`;
     engravePathCount = 1;
   } else {
     const rawLoops = traceContours(mask, w, h);
@@ -1641,12 +1651,13 @@ export function processImageForLaser(
   }
 
   const allIllustratorEngrave = [engraveContent, insetBorderMarkup, ...illustratorOverlays.engraveMarkup].filter(Boolean).join('\n');
-  const allIllustratorCut = [...cutElements, ...illustratorOverlays.cutMarkup].filter(Boolean).join('\n');
+  const rawIllustratorCut = [...cutElements, ...illustratorOverlays.cutMarkup].filter(Boolean).join('\n');
+  const allIllustratorCut = normalizeCutSvgForC180(rawIllustratorCut, '    ');
 
   const allPreviewEngrave = [engraveContent, insetBorderMarkup, ...previewOverlays.engraveMarkup].filter(Boolean).join('\n');
   const allPreviewCut = [...cutElements, ...previewOverlays.cutMarkup].filter(Boolean).join('\n');
 
-  const cutPathCount = cutElements.length + illustratorOverlays.cutMarkup.length;
+  const cutPathCount = (allIllustratorCut.match(/<path\b/gi) || []).length || (cutElements.length + illustratorOverlays.cutMarkup.length);
   engravePathCount += illustratorOverlays.engraveMarkup.length;
 
   const wrapMirror = (inner: string) =>
@@ -1654,9 +1665,11 @@ export function processImageForLaser(
       ? `    <g transform="translate(${widthPt.toFixed(2)}, 0) scale(-1, 1)">\n${inner}\n    </g>`
       : inner;
 
-  // Build Adobe Illustrator SVG 1.1 export:
-  // - xmlns:xlink required by Illustrator for embedded <image>
-  // - viewBox is in exact points (72pt = 1in), so unitless stroke-width="0.072" = exact 0.001in hairline
+  // Build Adobe Illustrator SVG 1.1 export for GCC LaserPro C180 (Manual Color Fill mode):
+  // - Exact physical width/height in inches with matching 72pt/in viewBox (100% scale, zero resampling)
+  // - <g id="Engrave"> first, <g id="Cut"> second
+  // - Separate <path> elements in Cut (inner holes first, outer perimeter last)
+  // - Strict GCC cut attributes explicitly on every cut <path> with zero transparency/filter/clip attributes
   const illustratorSvg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg version="1.1"
      xmlns="http://www.w3.org/2000/svg"
@@ -1669,8 +1682,8 @@ export function processImageForLaser(
   <g id="Engrave" fill="#000000" stroke="none">
 ${wrapMirror(allIllustratorEngrave)}
   </g>
-  <!-- Cut Layer: Pure RGB Red (#FF0000), Hairline 0.001pt Stroke Only -->
-  <g id="Cut" fill="none" stroke="#FF0000" stroke-width="0.001" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Cut Layer: Pure RGB Red rgb(255, 0, 0), Hairline 0.001pt Stroke, Separate Paths (Inner Holes First) -->
+  <g id="Cut">
 ${wrapMirror(allIllustratorCut)}
   </g>
 </svg>
