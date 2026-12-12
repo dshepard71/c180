@@ -58,7 +58,7 @@ interface OrderTrackerProps {
   orders: ShopOrder[];
   setOrders: React.Dispatch<React.SetStateAction<ShopOrder[]>>;
   onEditOrderQuote: (order: ShopOrder) => void;
-  onLogOrderAsSale?: (order: ShopOrder, state: 'ME' | 'NH') => void;
+  onLogOrderAsSale?: (order: ShopOrder, state: 'ME' | 'NH', paymentMethod: string) => void;
 }
 
 export default function OrderTracker({ orders, setOrders, onEditOrderQuote, onLogOrderAsSale }: OrderTrackerProps) {
@@ -66,6 +66,7 @@ export default function OrderTracker({ orders, setOrders, onEditOrderQuote, onLo
   const [statusFilter, setStatusFilter] = useState<string>('Active');
   const [search, setSearch] = useState<string>('');
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [orderPayMethods, setOrderPayMethods] = useState<Record<string, string>>({});
 
   const [recipes, setRecipes] = useState<FinishRecipe[]>(() => {
     try {
@@ -493,10 +494,23 @@ export default function OrderTracker({ orders, setOrders, onEditOrderQuote, onLo
                           </button>
 
                           {onLogOrderAsSale && o.totalPrice > 0 && (
-                            <div className="inline-flex rounded-lg border border-emerald-500/40 overflow-hidden bg-emerald-500/15">
+                            <div className="inline-flex items-center rounded-lg border border-emerald-500/40 overflow-hidden bg-emerald-500/15">
+                              <select
+                                value={orderPayMethods[o.id] || 'Cash'}
+                                onChange={(e) =>
+                                  setOrderPayMethods((prev) => ({ ...prev, [o.id]: e.target.value }))
+                                }
+                                className="bg-zinc-950/90 text-xs text-zinc-200 px-1.5 py-1 border-r border-emerald-500/40 focus:outline-none cursor-pointer"
+                                title="Payment method when logging this order as a sale"
+                              >
+                                <option value="Cash">Cash</option>
+                                <option value="Venmo">Venmo</option>
+                                <option value="Card">Card</option>
+                                <option value="Check">Check</option>
+                              </select>
                               <button
                                 type="button"
-                                onClick={() => onLogOrderAsSale(o, 'ME')}
+                                onClick={() => onLogOrderAsSale(o, 'ME', orderPayMethods[o.id] || 'Cash')}
                                 className="px-2 py-1 hover:bg-emerald-500/25 text-xs text-emerald-300 font-medium cursor-pointer"
                                 title="Log this order into Sales as Maine taxable (Custom Orders - ME, 5.5% tax)"
                               >
@@ -504,7 +518,7 @@ export default function OrderTracker({ orders, setOrders, onEditOrderQuote, onLo
                               </button>
                               <button
                                 type="button"
-                                onClick={() => onLogOrderAsSale(o, 'NH')}
+                                onClick={() => onLogOrderAsSale(o, 'NH', orderPayMethods[o.id] || 'Cash')}
                                 className="px-2 py-1 hover:bg-emerald-500/25 border-l border-emerald-500/40 text-xs text-sky-300 font-medium cursor-pointer"
                                 title="Log this order into Sales as New Hampshire non-taxable (Custom Orders - NH, $0 tax)"
                               >

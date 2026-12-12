@@ -220,7 +220,7 @@ export default function App() {
     setActiveTool('quote');
   };
 
-  const handleLogOrderAsSale = (order: ShopOrder, state: 'ME' | 'NH') => {
+  const handleLogOrderAsSale = (order: ShopOrder, state: 'ME' | 'NH', paymentMethod = 'Cash') => {
     const today = new Date().toISOString().slice(0, 10);
     setBusinessData((prev) => ({
       ...prev,
@@ -238,7 +238,7 @@ export default function App() {
               ? 'Signs'
               : 'Other',
           price: order.totalPrice,
-          paymentMethod: 'Cash',
+          paymentMethod,
         },
         ...prev.sales,
       ],

@@ -939,7 +939,29 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                           {s.itemDescription}
                         </td>
                         <td className="p-3 text-zinc-400">{s.category}</td>
-                        <td className="p-3 text-zinc-300">{s.paymentMethod}</td>
+                        <td className="p-3 text-zinc-300">
+                          <select
+                            value={s.paymentMethod || 'Cash'}
+                            onChange={(e) => {
+                              const pm = e.target.value;
+                              setData((p) => ({
+                                ...p,
+                                sales: p.sales.map((x) => (x.id === s.id ? { ...x, paymentMethod: pm } : x)),
+                              }));
+                            }}
+                            className="bg-zinc-950/80 border border-zinc-800 hover:border-zinc-600 rounded px-2 py-1 text-xs text-zinc-200 cursor-pointer"
+                            title="Change payment method for this sale"
+                          >
+                            {!['Cash', 'Venmo', 'Card', 'Check', 'Other'].includes(s.paymentMethod || 'Cash') && (
+                              <option value={s.paymentMethod}>{s.paymentMethod}</option>
+                            )}
+                            <option value="Cash">Cash</option>
+                            <option value="Venmo">Venmo</option>
+                            <option value="Card">Card</option>
+                            <option value="Check">Check</option>
+                            <option value="Other">Other</option>
+                          </select>
+                        </td>
                         <td className="p-3 text-right font-mono font-bold text-emerald-400">${s.price.toFixed(2)}</td>
                         <td className="p-3 text-right">
                           <button
