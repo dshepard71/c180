@@ -20,6 +20,15 @@
         ]
       },
       {
+        "source": "/pos.html",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate"
+          }
+        ]
+      },
+      {
         "source": "/sw.js",
         "headers": [
           {
@@ -30,6 +39,10 @@
       }
     ],
     "rewrites": [
+      {
+        "source": "/pos",
+        "destination": "/pos.html"
+      },
       {
         "source": "**",
         "destination": "/index.html"

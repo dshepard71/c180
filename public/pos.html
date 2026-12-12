@@ -1,0 +1,938 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="icon" type="image/png" href="/shepscw-logo.png" />
+  <link rel="apple-touch-icon" href="/shepscw-logo.png" />
+  <title>ShepsCW Booth POS (iPad / Classic)</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #09090b;
+      color: #f4f4f5;
+      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+      font-size: 15px;
+      line-height: 1.4;
+    }
+    .wrap {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 14px;
+      padding-bottom: 40px;
+    }
+    .header {
+      display: -webkit-flex;
+      display: flex;
+      -webkit-align-items: center;
+      align-items: center;
+      -webkit-justify-content: space-between;
+      justify-content: space-between;
+      -webkit-flex-wrap: wrap;
+      flex-wrap: wrap;
+      padding-bottom: 12px;
+      margin-bottom: 14px;
+      border-bottom: 1px solid #27272a;
+    }
+    .brand {
+      display: -webkit-flex;
+      display: flex;
+      -webkit-align-items: center;
+      align-items: center;
+    }
+    .brand img {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      margin-right: 10px;
+    }
+    .brand-title {
+      font-size: 17px;
+      font-weight: 700;
+      color: #ffffff;
+    }
+    .brand-sub {
+      font-size: 11px;
+      color: #a1a1aa;
+    }
+    .card {
+      background: #18181b;
+      border: 1px solid #27272a;
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    .card-amber {
+      border-color: #78350f;
+    }
+    .section-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #fbbf24;
+      margin: 0 0 10px 0;
+    }
+    .row {
+      display: -webkit-flex;
+      display: flex;
+      -webkit-flex-wrap: wrap;
+      flex-wrap: wrap;
+      -webkit-align-items: center;
+      align-items: center;
+    }
+    .row > * {
+      margin-right: 8px;
+      margin-bottom: 8px;
+    }
+    .btn {
+      display: inline-block;
+      border: 1px solid #3f3f46;
+      background: #27272a;
+      color: #f4f4f5;
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      -webkit-appearance: none;
+    }
+    .btn:active { opacity: 0.8; }
+    .btn-amber {
+      background: #f59e0b;
+      border-color: #f59e0b;
+      color: #09090b;
+      font-weight: 700;
+    }
+    .btn-danger {
+      background: #27272a;
+      border-color: #52525b;
+      color: #f87171;
+      padding: 6px 10px;
+      font-size: 12px;
+    }
+    .btn-small {
+      padding: 6px 10px;
+      font-size: 12px;
+    }
+    .pay-group {
+      display: -webkit-inline-flex;
+      display: inline-flex;
+      border: 1px solid #3f3f46;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .pay-btn {
+      background: #09090b;
+      color: #a1a1aa;
+      border: 0;
+      border-right: 1px solid #3f3f46;
+      padding: 9px 14px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      -webkit-appearance: none;
+    }
+    .pay-btn:last-child { border-right: 0; }
+    .pay-btn.active {
+      background: #f59e0b;
+      color: #09090b;
+    }
+    select, input[type="text"], input[type="number"], input[type="date"] {
+      background: #09090b;
+      color: #f4f4f5;
+      border: 1px solid #3f3f46;
+      border-radius: 10px;
+      padding: 9px 10px;
+      font-size: 15px;
+      -webkit-appearance: none;
+    }
+    .event-select {
+      min-width: 220px;
+      max-width: 100%;
+      font-weight: 600;
+    }
+    .quick-grid {
+      display: -webkit-flex;
+      display: flex;
+      -webkit-flex-wrap: wrap;
+      flex-wrap: wrap;
+      margin: -5px;
+    }
+    .quick-item {
+      width: 33.3333%;
+      padding: 5px;
+    }
+    @media (max-width: 560px) {
+      .quick-item { width: 50%; }
+    }
+    .quick-btn {
+      width: 100%;
+      text-align: left;
+      background: #09090b;
+      border: 1px solid #3f3f46;
+      border-radius: 12px;
+      padding: 13px 12px;
+      cursor: pointer;
+      -webkit-appearance: none;
+    }
+    .quick-btn:active {
+      background: #27272a;
+      border-color: #f59e0b;
+    }
+    .quick-label {
+      font-size: 14px;
+      font-weight: 700;
+      color: #ffffff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-bottom: 3px;
+    }
+    .quick-price {
+      font-size: 15px;
+      font-weight: 700;
+      color: #34d399;
+      font-family: Menlo, Monaco, Consolas, monospace;
+    }
+    .form-grid {
+      display: -webkit-flex;
+      display: flex;
+      -webkit-flex-wrap: wrap;
+      flex-wrap: wrap;
+      margin: -4px;
+      -webkit-align-items: flex-end;
+      align-items: flex-end;
+    }
+    .field {
+      padding: 4px;
+    }
+    .field label {
+      display: block;
+      font-size: 11px;
+      color: #a1a1aa;
+      margin-bottom: 4px;
+    }
+    .field input, .field select {
+      width: 100%;
+    }
+    .f-desc { width: 40%; }
+    .f-cat { width: 22%; }
+    .f-price { width: 18%; }
+    .f-btn { width: 20%; }
+    @media (max-width: 640px) {
+      .f-desc { width: 100%; }
+      .f-cat { width: 50%; }
+      .f-price { width: 50%; }
+      .f-btn { width: 100%; }
+    }
+    .stats-bar {
+      display: -webkit-flex;
+      display: flex;
+      -webkit-flex-wrap: wrap;
+      flex-wrap: wrap;
+      margin: -5px;
+    }
+    .stat-box {
+      width: 33.3333%;
+      padding: 5px;
+    }
+    @media (max-width: 560px) {
+      .stat-box { width: 100%; }
+    }
+    .stat-inner {
+      background: #09090b;
+      border: 1px solid #27272a;
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .stat-lbl {
+      font-size: 11px;
+      color: #a1a1aa;
+      text-transform: uppercase;
+    }
+    .stat-val {
+      font-size: 20px;
+      font-weight: 800;
+      color: #34d399;
+      font-family: Menlo, Monaco, Consolas, monospace;
+      margin-top: 2px;
+    }
+    .stat-sub {
+      font-size: 11px;
+      color: #a1a1aa;
+      margin-top: 2px;
+    }
+    .toast {
+      display: none;
+      background: #064e3b;
+      border: 1px solid #10b981;
+      color: #a7f3d0;
+      border-radius: 10px;
+      padding: 10px 14px;
+      margin-bottom: 12px;
+      font-weight: 700;
+      font-size: 14px;
+    }
+    .error-box {
+      display: none;
+      background: #450a0a;
+      border: 1px solid #ef4444;
+      color: #fecaca;
+      border-radius: 10px;
+      padding: 10px 14px;
+      margin-bottom: 12px;
+      font-size: 13px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th {
+      text-align: left;
+      font-size: 11px;
+      text-transform: uppercase;
+      color: #a1a1aa;
+      padding: 8px 6px;
+      border-bottom: 1px solid #27272a;
+    }
+    td {
+      padding: 9px 6px;
+      border-bottom: 1px solid #27272a;
+      vertical-align: middle;
+    }
+    .num {
+      text-align: right;
+      font-family: Menlo, Monaco, Consolas, monospace;
+      font-weight: 700;
+      color: #34d399;
+      white-space: nowrap;
+    }
+    .table-wrap {
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    .hidden { display: none !important; }
+    .center-box {
+      text-align: center;
+      padding: 40px 16px;
+    }
+    .muted { color: #a1a1aa; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div class="brand">
+        <img src="/shepscw-logo.png" alt="ShepsCW" />
+        <div>
+          <div class="brand-title">ShepsCW Booth POS</div>
+          <div class="brand-sub" id="syncStatus">Connecting...</div>
+        </div>
+      </div>
+      <div>
+        <button type="button" class="btn btn-small hidden" id="refreshBtn">Refresh</button>
+        <button type="button" class="btn btn-small hidden" id="signOutBtn">Sign Out</button>
+      </div>
+    </div>
+
+    <div id="errorBox" class="error-box"></div>
+    <div id="toastBox" class="toast"></div>
+
+    <!-- Sign-in screen -->
+    <div id="authScreen" class="card center-box">
+      <h2 style="margin-top:0;color:#fff;">Sign In to Booth POS</h2>
+      <p class="muted" style="margin-bottom:18px;">
+        Sign in with your Google account (<strong>djdshep@gmail.com</strong>) to sync live with ShepsCW.
+      </p>
+      <button type="button" class="btn btn-amber" id="signInBtn" style="padding:12px 22px;font-size:16px;">
+        Sign In with Google
+      </button>
+      <p class="muted" style="margin-top:14px;font-size:12px;">
+        Lightweight iOS 12 / iPad mini mode &bull; Syncs straight to Firebase
+      </p>
+    </div>
+
+    <!-- Main POS App -->
+    <div id="posApp" class="hidden">
+      <!-- Active Event & Payment Method -->
+      <div class="card card-amber">
+        <div class="section-title">1. Active Event &amp; Payment Method</div>
+        <div class="row">
+          <select id="eventSelect" class="event-select"></select>
+          <div class="pay-group" id="payGroup">
+            <button type="button" class="pay-btn active" data-pm="Cash">Cash</button>
+            <button type="button" class="pay-btn" data-pm="Venmo">Venmo</button>
+            <button type="button" class="pay-btn" data-pm="Card">Card</button>
+            <button type="button" class="pay-btn" data-pm="Check">Check</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 1-Tap Quick Sales -->
+      <div class="card card-amber">
+        <div class="section-title">2. 1-Tap Quick Sales</div>
+        <div class="quick-grid" id="quickGrid"></div>
+      </div>
+
+      <!-- Custom / Other Sale -->
+      <div class="card">
+        <div class="section-title">3. Custom / Other Sale</div>
+        <form id="customForm" class="form-grid">
+          <div class="field f-desc">
+            <label for="saleDesc">Item Description</label>
+            <input type="text" id="saleDesc" placeholder="e.g. Custom Camp Sign, Cutting Board..." required />
+          </div>
+          <div class="field f-cat">
+            <label for="saleCat">Category</label>
+            <select id="saleCat">
+              <option value="Signs">Signs</option>
+              <option value="Ornaments">Ornaments</option>
+              <option value="Keychains / Tags">Keychains / Tags</option>
+              <option value="Coasters">Coasters</option>
+              <option value="Cutting Boards">Cutting Boards</option>
+              <option value="Custom Furniture">Custom Furniture</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+          <div class="field f-price">
+            <label for="salePrice">Price ($)</label>
+            <input type="number" id="salePrice" step="0.01" min="0" placeholder="25.00" required />
+          </div>
+          <div class="field f-btn">
+            <button type="submit" class="btn btn-amber" style="width:100%;">+ Log Sale</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Today / Event Totals -->
+      <div class="card">
+        <div class="stats-bar">
+          <div class="stat-box">
+            <div class="stat-inner">
+              <div class="stat-lbl">Today&apos;s Sales</div>
+              <div class="stat-val" id="todayTotal">$0.00</div>
+              <div class="stat-sub" id="todayCount">0 sales today</div>
+            </div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-inner">
+              <div class="stat-lbl">Selected Event Total</div>
+              <div class="stat-val" id="eventTotal">$0.00</div>
+              <div class="stat-sub" id="eventCount">0 sales</div>
+            </div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-inner">
+              <div class="stat-lbl">Today Breakdown</div>
+              <div class="stat-sub" id="todayBreakdown" style="font-size:13px;color:#e4e4e7;margin-top:6px;">
+                Cash $0 &bull; Venmo $0 &bull; Card $0
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Recent Sales -->
+      <div class="card">
+        <div class="section-title">Recent Sales (Latest 25)</div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Event / State</th>
+                <th>Item</th>
+                <th>Payment</th>
+                <th style="text-align:right;">Price</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="salesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Firebase v8.10.1 (100% ES5 / iOS 12 Safari compatible) -->
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
+  <script>
+    (function () {
+      var ALLOWED_EMAIL = 'djdshep@gmail.com';
+      var DEFAULT_QUICK_SALES = [
+        { id: 'qs1', label: 'Keychain / Bag Tag', category: 'Keychains / Tags', price: 10 },
+        { id: 'qs2', label: 'Ornament', category: 'Ornaments', price: 12 },
+        { id: 'qs3', label: 'Coaster Set (4)', category: 'Coasters', price: 25 },
+        { id: 'qs4', label: 'Small Sign', category: 'Signs', price: 35 },
+        { id: 'qs5', label: 'Large Carved Sign', category: 'Signs', price: 65 },
+        { id: 'qs6', label: 'Cutting Board', category: 'Cutting Boards', price: 55 }
+      ];
+
+      var firebaseConfig = {
+        projectId: 'shepscw',
+        appId: '1:1090243056217:web:ee627f7f0722f138319748',
+        storageBucket: 'shepscw.firebasestorage.app',
+        apiKey: 'AIzaSyDjBUG8xjh5PyOpxeq-URbcyEJ_5m0n_KU',
+        authDomain: 'shepscw.firebaseapp.com',
+        messagingSenderId: '1090243056217'
+      };
+
+      var state = {
+        events: [],
+        sales: [],
+        quickSales: DEFAULT_QUICK_SALES.slice(),
+        activeEventId: '',
+        userPickedEvent: false,
+        payMethod: 'Cash',
+        saving: false
+      };
+
+      function byId(id) { return document.getElementById(id); }
+
+      function showError(msg) {
+        var el = byId('errorBox');
+        if (!msg) {
+          el.style.display = 'none';
+          el.innerText = '';
+        } else {
+          el.style.display = 'block';
+          el.innerText = msg;
+        }
+      }
+
+      var toastTimer = null;
+      function showToast(msg) {
+        var el = byId('toastBox');
+        el.innerText = msg;
+        el.style.display = 'block';
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          el.style.display = 'none';
+        }, 2200);
+      }
+
+      function setStatus(txt) {
+        byId('syncStatus').innerText = txt;
+      }
+
+      function todayStr() {
+        var d = new Date();
+        var y = d.getFullYear();
+        var m = d.getMonth() + 1;
+        var day = d.getDate();
+        return y + '-' + (m < 10 ? '0' + m : m) + '-' + (day < 10 ? '0' + day : day);
+      }
+
+      function fmtMoney(n) {
+        var val = parseFloat(n) || 0;
+        return '$' + val.toFixed(2);
+      }
+
+      function findEventById(id) {
+        for (var i = 0; i < state.events.length; i++) {
+          if (state.events[i].id === id) return state.events[i];
+        }
+        return null;
+      }
+
+      function resolveSaleTarget(selectedId) {
+        if (selectedId === 'direct-me') {
+          return { eventId: '', marketLocation: 'Custom Orders - ME' };
+        }
+        if (selectedId === 'direct-nh') {
+          return { eventId: '', marketLocation: 'Custom Orders - NH' };
+        }
+        var ev = findEventById(selectedId);
+        return {
+          eventId: selectedId || '',
+          marketLocation: ev ? ev.name : 'Direct Sale'
+        };
+      }
+
+      window.onerror = function (msg) {
+        showError('Error: ' + msg);
+      };
+
+      if (typeof firebase === 'undefined') {
+        showError('Could not load Firebase scripts. Please check Wi-Fi/hotspot connection and reload.');
+        setStatus('Offline');
+        return;
+      }
+
+      firebase.initializeApp(firebaseConfig);
+      var auth = firebase.auth();
+      var db = firebase.firestore();
+      try {
+        db.settings({ experimentalForceLongPolling: true });
+      } catch (e) {
+        // ignore if already initialized
+      }
+
+      function renderEvents() {
+        var sel = byId('eventSelect');
+        sel.innerHTML = '';
+
+        var optMe = document.createElement('option');
+        optMe.value = 'direct-me';
+        optMe.innerText = 'Direct / Custom Order (ME - 5.5% Tax)';
+        sel.appendChild(optMe);
+
+        var optNh = document.createElement('option');
+        optNh.value = 'direct-nh';
+        optNh.innerText = 'Direct / Custom Order (NH - No Tax)';
+        sel.appendChild(optNh);
+
+        var optNone = document.createElement('option');
+        optNone.value = '';
+        optNone.innerText = 'Direct / Unassigned';
+        sel.appendChild(optNone);
+
+        for (var i = 0; i < state.events.length; i++) {
+          var ev = state.events[i];
+          var opt = document.createElement('option');
+          opt.value = ev.id;
+          opt.innerText = ev.name + ' (' + (ev.startDate || '') + ')' + (ev.state ? ' [' + ev.state + ']' : '');
+          sel.appendChild(opt);
+        }
+
+        if (!state.userPickedEvent && state.events.length > 0) {
+          var today = todayStr();
+          var matched = null;
+          for (var j = 0; j < state.events.length; j++) {
+            var e = state.events[j];
+            var start = e.startDate || '';
+            var end = e.endDate || start;
+            if (start && start <= today && today <= end) {
+              matched = e;
+              break;
+            }
+          }
+          state.activeEventId = matched ? matched.id : state.events[0].id;
+        }
+        sel.value = state.activeEventId;
+      }
+
+      function renderQuickSales() {
+        var grid = byId('quickGrid');
+        grid.innerHTML = '';
+        for (var i = 0; i < state.quickSales.length; i++) {
+          (function (qs) {
+            var wrap = document.createElement('div');
+            wrap.className = 'quick-item';
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'quick-btn';
+            btn.onclick = function () {
+              logSale(qs.label, qs.category || 'Other', parseFloat(qs.price) || 0);
+            };
+            var lbl = document.createElement('div');
+            lbl.className = 'quick-label';
+            lbl.innerText = qs.label;
+            var pr = document.createElement('div');
+            pr.className = 'quick-price';
+            pr.innerText = '$' + (parseFloat(qs.price) || 0);
+            btn.appendChild(lbl);
+            btn.appendChild(pr);
+            wrap.appendChild(btn);
+            grid.appendChild(wrap);
+          })(state.quickSales[i]);
+        }
+      }
+
+      function renderStatsAndSales() {
+        var today = todayStr();
+        var todaySum = 0;
+        var todayCnt = 0;
+        var eventSum = 0;
+        var eventCnt = 0;
+        var cashSum = 0;
+        var venmoSum = 0;
+        var cardSum = 0;
+        var checkSum = 0;
+
+        for (var i = 0; i < state.sales.length; i++) {
+          var s = state.sales[i];
+          var p = parseFloat(s.price) || 0;
+          if (s.date === today) {
+            todaySum += p;
+            todayCnt += 1;
+            var pm = s.paymentMethod || 'Cash';
+            if (pm === 'Cash') cashSum += p;
+            else if (pm === 'Venmo') venmoSum += p;
+            else if (pm === 'Card') cardSum += p;
+            else if (pm === 'Check') checkSum += p;
+          }
+          if (state.activeEventId && state.activeEventId !== 'direct-me' && state.activeEventId !== 'direct-nh') {
+            if (s.eventId === state.activeEventId) {
+              eventSum += p;
+              eventCnt += 1;
+            }
+          } else if (state.activeEventId === 'direct-me' && s.marketLocation === 'Custom Orders - ME') {
+            eventSum += p;
+            eventCnt += 1;
+          } else if (state.activeEventId === 'direct-nh' && s.marketLocation === 'Custom Orders - NH') {
+            eventSum += p;
+            eventCnt += 1;
+          }
+        }
+
+        byId('todayTotal').innerText = fmtMoney(todaySum);
+        byId('todayCount').innerText = todayCnt + (todayCnt === 1 ? ' sale today' : ' sales today');
+        byId('eventTotal').innerText = fmtMoney(eventSum);
+        byId('eventCount').innerText = eventCnt + (eventCnt === 1 ? ' sale' : ' sales');
+        byId('todayBreakdown').innerText =
+          'Cash ' + fmtMoney(cashSum) +
+          ' | Venmo ' + fmtMoney(venmoSum) +
+          ' | Card ' + fmtMoney(cardSum) +
+          (checkSum > 0 ? ' | Check ' + fmtMoney(checkSum) : '');
+
+        var tbody = byId('salesBody');
+        tbody.innerHTML = '';
+        var limit = Math.min(25, state.sales.length);
+        if (limit === 0) {
+          var emptyTr = document.createElement('tr');
+          var emptyTd = document.createElement('td');
+          emptyTd.colSpan = 6;
+          emptyTd.className = 'muted';
+          emptyTd.style.textAlign = 'center';
+          emptyTd.style.padding = '20px';
+          emptyTd.innerText = 'No sales logged yet.';
+          emptyTr.appendChild(emptyTd);
+          tbody.appendChild(emptyTr);
+          return;
+        }
+
+        for (var k = 0; k < limit; k++) {
+          (function (sale) {
+            var tr = document.createElement('tr');
+
+            var tdDate = document.createElement('td');
+            tdDate.style.whiteSpace = 'nowrap';
+            tdDate.style.color = '#a1a1aa';
+            tdDate.innerText = sale.date || '';
+            tr.appendChild(tdDate);
+
+            var tdEv = document.createElement('td');
+            var ev = findEventById(sale.eventId);
+            tdEv.innerText = ev ? (ev.name + (ev.state ? ' [' + ev.state + ']' : '')) : (sale.marketLocation || 'Direct Sale');
+            tr.appendChild(tdEv);
+
+            var tdDesc = document.createElement('td');
+            tdDesc.style.fontWeight = '600';
+            tdDesc.style.color = '#ffffff';
+            tdDesc.innerText = sale.itemDescription || '';
+            tr.appendChild(tdDesc);
+
+            var tdPm = document.createElement('td');
+            var pmSel = document.createElement('select');
+            pmSel.style.padding = '5px 6px';
+            pmSel.style.fontSize = '12px';
+            var methods = ['Cash', 'Venmo', 'Card', 'Check', 'Other'];
+            for (var mIdx = 0; mIdx < methods.length; mIdx++) {
+              var mo = document.createElement('option');
+              mo.value = methods[mIdx];
+              mo.innerText = methods[mIdx];
+              pmSel.appendChild(mo);
+            }
+            pmSel.value = sale.paymentMethod || 'Cash';
+            pmSel.onchange = function () {
+              var nextPm = pmSel.value;
+              db.collection('sales').doc(sale.id).update({ paymentMethod: nextPm }).then(function () {
+                sale.paymentMethod = nextPm;
+                renderStatsAndSales();
+                showToast('Updated payment to ' + nextPm);
+              }, function (err) {
+                showError('Update failed: ' + err.message);
+              });
+            };
+            tdPm.appendChild(pmSel);
+            tr.appendChild(tdPm);
+
+            var tdPrice = document.createElement('td');
+            tdPrice.className = 'num';
+            tdPrice.innerText = fmtMoney(sale.price);
+            tr.appendChild(tdPrice);
+
+            var tdDel = document.createElement('td');
+            var delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'btn btn-danger';
+            delBtn.innerText = 'Del';
+            delBtn.onclick = function () {
+              if (!window.confirm('Delete sale "' + sale.itemDescription + '" (' + fmtMoney(sale.price) + ')?')) return;
+              db.collection('sales').doc(sale.id).delete().then(function () {
+                state.sales = state.sales.filter(function (x) { return x.id !== sale.id; });
+                renderStatsAndSales();
+                showToast('Deleted sale');
+              }, function (err) {
+                showError('Delete failed: ' + err.message);
+              });
+            };
+            tdDel.appendChild(delBtn);
+            tr.appendChild(tdDel);
+
+            tbody.appendChild(tr);
+          })(state.sales[k]);
+        }
+      }
+
+      function logSale(description, category, price) {
+        if (state.saving) return;
+        state.saving = true;
+        showError('');
+        var target = resolveSaleTarget(state.activeEventId);
+        var sale = {
+          id: 'sale-' + Date.now(),
+          date: todayStr(),
+          eventId: target.eventId,
+          marketLocation: target.marketLocation,
+          itemDescription: description,
+          category: category || 'Other',
+          price: price,
+          paymentMethod: state.payMethod
+        };
+
+        setStatus('Saving...');
+        db.collection('sales').doc(sale.id).set(sale).then(function () {
+          state.saving = false;
+          state.sales.unshift(sale);
+          renderStatsAndSales();
+          setStatus('Synced');
+          showToast('Logged ' + description + ' (' + fmtMoney(price) + ' ' + state.payMethod + ')');
+        }, function (err) {
+          state.saving = false;
+          setStatus('Sync error');
+          showError('Could not save sale: ' + err.message);
+        });
+      }
+
+      function loadData() {
+        setStatus('Loading cloud data...');
+        showError('');
+        Promise.all([
+          db.collection('settings').doc('config').get(),
+          db.collection('events').get(),
+          db.collection('sales').get()
+        ]).then(function (results) {
+          var cfgSnap = results[0];
+          var evSnap = results[1];
+          var saleSnap = results[2];
+
+          if (cfgSnap.exists && cfgSnap.data().quickSales && cfgSnap.data().quickSales.length > 0) {
+            state.quickSales = cfgSnap.data().quickSales;
+          } else {
+            state.quickSales = DEFAULT_QUICK_SALES.slice();
+          }
+
+          var evs = [];
+          evSnap.forEach(function (doc) { evs.push(doc.data()); });
+          evs.sort(function (a, b) {
+            return (b.startDate || '').localeCompare(a.startDate || '');
+          });
+          state.events = evs;
+
+          var sls = [];
+          saleSnap.forEach(function (doc) { sls.push(doc.data()); });
+          sls.sort(function (a, b) {
+            var dCmp = (b.date || '').localeCompare(a.date || '');
+            if (dCmp !== 0) return dCmp;
+            return (b.id || '').localeCompare(a.id || '');
+          });
+          state.sales = sls;
+
+          renderEvents();
+          renderQuickSales();
+          renderStatsAndSales();
+          setStatus('Synced (' + sls.length + ' sales)');
+        }, function (err) {
+          setStatus('Load failed');
+          showError('Could not load data from Firebase: ' + err.message);
+        });
+      }
+
+      // Wire UI events
+      byId('eventSelect').onchange = function () {
+        state.userPickedEvent = true;
+        state.activeEventId = byId('eventSelect').value;
+        renderStatsAndSales();
+      };
+
+      var payBtns = byId('payGroup').getElementsByTagName('button');
+      for (var pIdx = 0; pIdx < payBtns.length; pIdx++) {
+        (function (btn) {
+          btn.onclick = function () {
+            state.payMethod = btn.getAttribute('data-pm');
+            for (var b = 0; b < payBtns.length; b++) {
+              payBtns[b].className = payBtns[b] === btn ? 'pay-btn active' : 'pay-btn';
+            }
+          };
+        })(payBtns[pIdx]);
+      }
+
+      byId('customForm').onsubmit = function (e) {
+        e.preventDefault();
+        var desc = byId('saleDesc').value.replace(/^\s+|\s+$/g, '');
+        var cat = byId('saleCat').value;
+        var price = parseFloat(byId('salePrice').value);
+        if (!desc || isNaN(price)) return;
+        logSale(desc, cat, price);
+        byId('saleDesc').value = '';
+        byId('salePrice').value = '';
+      };
+
+      byId('refreshBtn').onclick = function () {
+        loadData();
+      };
+
+      byId('signOutBtn').onclick = function () {
+        auth.signOut();
+      };
+
+      byId('signInBtn').onclick = function () {
+        showError('');
+        var provider = new firebase.auth.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        // Use redirect on iOS 12 Chrome/Safari (most reliable), fallback to popup if needed
+        auth.signInWithRedirect(provider).catch(function (err) {
+          showError('Sign-in failed: ' + err.message);
+        });
+      };
+
+      // Handle redirect result (if returning from Google sign-in)
+      auth.getRedirectResult().catch(function (err) {
+        if (err && err.message) showError('Sign-in error: ' + err.message);
+      });
+
+      auth.onAuthStateChanged(function (user) {
+        if (user) {
+          var email = (user.email || '').toLowerCase();
+          if (email !== ALLOWED_EMAIL) {
+            auth.signOut();
+            showError('Access restricted to ' + ALLOWED_EMAIL + '. Signed out of ' + email + '.');
+            return;
+          }
+          byId('authScreen').className = 'card center-box hidden';
+          byId('posApp').className = '';
+          byId('refreshBtn').className = 'btn btn-small';
+          byId('signOutBtn').className = 'btn btn-small';
+          loadData();
+        } else {
+          byId('authScreen').className = 'card center-box';
+          byId('posApp').className = 'hidden';
+          byId('refreshBtn').className = 'btn btn-small hidden';
+          byId('signOutBtn').className = 'btn btn-small hidden';
+          setStatus('Not signed in');
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
