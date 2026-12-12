@@ -47,7 +47,7 @@ export interface LaserSettings {
   smoothness: number; // Chaikin passes (0 - 3)
   edgeStrength: number; // 0 - 100 (for photo-sketch mode)
   cutMode: CutMode;
-  cutOffsetIn: number; // inches (0.05 - 0.75)
+  cutOffsetIn: number; // inches (0 - 1.5)
   cutOuterOnly: boolean; // fill interior holes in contour cut
   ornamentTab: boolean; // fuses a hanging tab onto top of Auto Contour cutline
   cornerRadiusIn: number; // for rounded-rect plaque & notched-plaque notch size
@@ -1289,8 +1289,8 @@ export function processImageForLaser(
       // Despeckle stray tiny islands/branches so the red cutline hugs just the main subject
       contourSourceMask = despeckleMask(cleanedAlpha, w, h, Math.max(40, settings.despeckle * 4));
     }
-    // Dilate binary mask in padded space so contour offset has room to expand
-    const offsetPx = Math.max(1, Math.round((settings.cutOffsetIn * PT_PER_INCH) / fitScale));
+    // Dilate binary mask in padded space (0 = exact outline with no expansion)
+    const offsetPx = Math.max(0, Math.round((Math.max(0, settings.cutOffsetIn) * PT_PER_INCH) / fitScale));
     const pad = offsetPx + 4;
     const dw = w + pad * 2;
     const dh = h + pad * 2;
@@ -1301,11 +1301,16 @@ export function processImageForLaser(
       }
     }
 
-    const distSq = euclideanDistanceTransformSq(dilatedInput, dw, dh);
-    const threshSq = offsetPx * offsetPx;
-    let dilatedMask: Uint8Array = new Uint8Array(dw * dh);
-    for (let i = 0; i < dw * dh; i++) {
-      dilatedMask[i] = distSq[i] <= threshSq ? 1 : 0;
+    let dilatedMask: Uint8Array;
+    if (offsetPx === 0) {
+      dilatedMask = dilatedInput;
+    } else {
+      const distSq = euclideanDistanceTransformSq(dilatedInput, dw, dh);
+      const threshSq = offsetPx * offsetPx;
+      dilatedMask = new Uint8Array(dw * dh);
+      for (let i = 0; i < dw * dh; i++) {
+        dilatedMask[i] = distSq[i] <= threshSq ? 1 : 0;
+      }
     }
 
     if (settings.cutOuterOnly) {
@@ -1418,7 +1423,7 @@ export function processImageForLaser(
     pCtx.fill();
 
     const pData = pCtx.getImageData(0, 0, gw, gh).data;
-    const offsetPx = Math.max(1, Math.round(settings.cutOffsetIn * PT_PER_INCH * gridScale));
+    const offsetPx = Math.max(0, Math.round(Math.max(0, settings.cutOffsetIn) * PT_PER_INCH * gridScale));
     const pad = offsetPx + 24;
     const dw = gw + pad * 2;
     const dh = gh + pad * 2;
@@ -1431,11 +1436,16 @@ export function processImageForLaser(
       }
     }
 
-    const distSq = euclideanDistanceTransformSq(dilatedInput, dw, dh);
-    const threshSq = offsetPx * offsetPx;
-    let dilatedMask: Uint8Array = new Uint8Array(dw * dh);
-    for (let i = 0; i < dw * dh; i++) {
-      dilatedMask[i] = distSq[i] <= threshSq ? 1 : 0;
+    let dilatedMask: Uint8Array;
+    if (offsetPx === 0) {
+      dilatedMask = dilatedInput;
+    } else {
+      const distSq = euclideanDistanceTransformSq(dilatedInput, dw, dh);
+      const threshSq = offsetPx * offsetPx;
+      dilatedMask = new Uint8Array(dw * dh);
+      for (let i = 0; i < dw * dh; i++) {
+        dilatedMask[i] = distSq[i] <= threshSq ? 1 : 0;
+      }
     }
     dilatedMask = fillInteriorHoles(dilatedMask, dw, dh);
 
