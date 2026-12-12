@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import NumericInput from '../components/NumericInput';
 import {
   DollarSign,
@@ -65,6 +65,31 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
 
   // --- SALES STATE ---
   const [activeSaleEventId, setActiveSaleEventId] = useState<string>(() => data.events[0]?.id || '');
+  const userPickedEventRef = useRef(false);
+
+  // Auto-select whichever event matches today's date (startDate <= today <= endDate) as events load
+  useEffect(() => {
+    if (userPickedEventRef.current || data.events.length === 0) return;
+    const today = todayStr();
+    const todaysEvent = data.events.find((ev) => {
+      const start = ev.startDate || '';
+      const end = ev.endDate || start;
+      return start !== '' && start <= today && today <= end;
+    });
+    if (todaysEvent) {
+      setActiveSaleEventId(todaysEvent.id);
+    } else if (!activeSaleEventId) {
+      setActiveSaleEventId(data.events[0]?.id || '');
+    }
+  }, [data.events, activeSaleEventId]);
+
+  const resolveSaleTarget = (selectedId: string) => {
+    if (selectedId === 'direct-me') return { eventId: '', marketLocation: 'Custom Orders - ME' };
+    if (selectedId === 'direct-nh') return { eventId: '', marketLocation: 'Custom Orders - NH' };
+    const ev = eventMap.get(selectedId);
+    return { eventId: selectedId, marketLocation: ev?.name || 'Direct Sale' };
+  };
+
   const [quickPayMethod, setQuickPayMethod] = useState<string>('Cash');
   const [saleDesc, setSaleDesc] = useState('');
   const [saleCat, setSaleCat] = useState('Signs');
@@ -75,7 +100,7 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
   const [editingQuickSales, setEditingQuickSales] = useState<boolean>(false);
 
   const handleQuickSale = (label: string, category: string, price: number) => {
-    const ev = eventMap.get(activeSaleEventId);
+    const target = resolveSaleTarget(activeSaleEventId);
     const id = `sale-${Date.now()}`;
     setData((prev) => ({
       ...prev,
@@ -83,8 +108,8 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
         {
           id,
           date: todayStr(),
-          eventId: activeSaleEventId,
-          marketLocation: ev?.name || 'Direct Sale',
+          eventId: target.eventId,
+          marketLocation: target.marketLocation,
           itemDescription: label,
           category,
           price,
@@ -101,15 +126,15 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
     e.preventDefault();
     const p = parseFloat(salePrice);
     if (!saleDesc.trim() || Number.isNaN(p)) return;
-    const ev = eventMap.get(activeSaleEventId);
+    const target = resolveSaleTarget(activeSaleEventId);
     setData((prev) => ({
       ...prev,
       sales: [
         {
           id: `sale-${Date.now()}`,
           date: saleDate || todayStr(),
-          eventId: activeSaleEventId,
-          marketLocation: ev?.name || 'Direct Sale',
+          eventId: target.eventId,
+          marketLocation: target.marketLocation,
           itemDescription: saleDesc.trim(),
           category: saleCat,
           price: p,
@@ -653,10 +678,15 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <select
                     value={activeSaleEventId}
-                    onChange={(e) => setActiveSaleEventId(e.target.value)}
-                    className="bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs text-zinc-200 max-w-[240px]"
+                    onChange={(e) => {
+                      userPickedEventRef.current = true;
+                      setActiveSaleEventId(e.target.value);
+                    }}
+                    className="bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs text-zinc-200 max-w-[260px]"
                   >
-                    <option value="">Direct / No Event</option>
+                    <option value="direct-me">Direct / Custom Order (ME — 5.5% Tax)</option>
+                    <option value="direct-nh">Direct / Custom Order (NH — No Tax)</option>
+                    <option value="">Direct / Unassigned</option>
                     {data.events.map((ev) => (
                       <option key={ev.id} value={ev.id}>
                         {ev.name} ({ev.startDate}) {ev.state ? `[${ev.state}]` : ''}
@@ -851,10 +881,51 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-800/80">
-                    {data.sales.map((s) => (
+                    {data.sales.map((s) => {
+                      const currentSaleTarget = s.eventId
+                        ? s.eventId
+                        : s.marketLocation === 'Custom Orders - ME'
+                        ? 'direct-me'
+                        : s.marketLocation === 'Custom Orders - NH'
+                        ? 'direct-nh'
+                        : s.marketLocation && s.marketLocation !== 'Direct Sale'
+                        ? '__custom__'
+                        : '';
+                      return (
                       <tr key={s.id} className="hover:bg-zinc-900/60">
                         <td className="p-3 font-mono text-zinc-400 whitespace-nowrap">{s.date}</td>
-                        <td className="p-3 text-zinc-300">{resolveEventLabel(s.eventId, s.marketLocation)}</td>
+                        <td className="p-3 text-zinc-300">
+                          <select
+                            value={currentSaleTarget}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val === '__custom__') return;
+                              const target = resolveSaleTarget(val);
+                              setData((p) => ({
+                                ...p,
+                                sales: p.sales.map((x) =>
+                                  x.id === s.id
+                                    ? { ...x, eventId: target.eventId, marketLocation: target.marketLocation }
+                                    : x
+                                ),
+                              }));
+                            }}
+                            className="bg-zinc-950/80 border border-zinc-800 hover:border-zinc-600 rounded px-2 py-1 text-xs text-zinc-200 max-w-[210px]"
+                            title="Change event or ME/NH tax state for this sale"
+                          >
+                            {currentSaleTarget === '__custom__' && (
+                              <option value="__custom__">{s.marketLocation}</option>
+                            )}
+                            <option value="direct-me">Custom Orders - ME (5.5%)</option>
+                            <option value="direct-nh">Custom Orders - NH (No Tax)</option>
+                            <option value="">Direct / Unassigned</option>
+                            {data.events.map((ev) => (
+                              <option key={ev.id} value={ev.id}>
+                                {ev.name} ({ev.startDate}) {ev.state ? `[${ev.state}]` : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
                         <td className="p-3 font-medium text-white flex items-center gap-2">
                           {s.photoDataUrl && (
                             <img
@@ -880,7 +951,8 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                           </button>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                     {data.sales.length === 0 && (
                       <tr>
                         <td colSpan={7} className="p-8 text-center text-zinc-500">

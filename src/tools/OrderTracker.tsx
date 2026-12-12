@@ -493,14 +493,24 @@ export default function OrderTracker({ orders, setOrders, onEditOrderQuote, onLo
                           </button>
 
                           {onLogOrderAsSale && o.totalPrice > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => onLogOrderAsSale(o, 'ME')}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-xs text-emerald-300 font-medium"
-                              title="Log this order's total directly into Sales (Custom Orders - ME)"
-                            >
-                              + Log Sale
-                            </button>
+                            <div className="inline-flex rounded-lg border border-emerald-500/40 overflow-hidden bg-emerald-500/15">
+                              <button
+                                type="button"
+                                onClick={() => onLogOrderAsSale(o, 'ME')}
+                                className="px-2 py-1 hover:bg-emerald-500/25 text-xs text-emerald-300 font-medium cursor-pointer"
+                                title="Log this order into Sales as Maine taxable (Custom Orders - ME, 5.5% tax)"
+                              >
+                                + Sale (ME)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onLogOrderAsSale(o, 'NH')}
+                                className="px-2 py-1 hover:bg-emerald-500/25 border-l border-emerald-500/40 text-xs text-sky-300 font-medium cursor-pointer"
+                                title="Log this order into Sales as New Hampshire non-taxable (Custom Orders - NH, $0 tax)"
+                              >
+                                + Sale (NH)
+                              </button>
+                            </div>
                           )}
 
                           <button
