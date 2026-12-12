@@ -76,6 +76,7 @@ import {
   buildLaserPrompt,
   describeTargetSize,
   generateWithGeminiApi,
+  convertPhotoToLineArtWithGemini,
 } from '../lib/geminiHelper';
 import { openTiledRouterPatternPrint, downloadCustomerProofPng } from '../lib/routerPrint';
 
@@ -156,6 +157,7 @@ export default function LaserStudio() {
 
   // 1-Click AI Subject / People Cutout state (uses @imgly/background-removal)
   const [isAiRemovingBg, setIsAiRemovingBg] = useState<boolean>(false);
+  const [isAiLineArt, setIsAiLineArt] = useState<boolean>(false);
   const [aiBgStatus, setAiBgStatus] = useState<string | null>(null);
   const [originalBeforeBgRemove, setOriginalBeforeBgRemove] = useState<string | null>(null);
 
@@ -1106,6 +1108,47 @@ export default function LaserStudio() {
       setAiBgStatus(err instanceof Error ? `Cutout failed: ${err.message}` : 'AI Cutout failed.');
     } finally {
       setIsAiRemovingBg(false);
+    }
+  };
+
+  const handleAiLineArt = async () => {
+    if (isAiLineArt || isAiRemovingBg) return;
+    if (!imageSrc || imageSrc === BLANK_CANVAS_URL) {
+      setAiBgStatus('Upload a photo first to convert it to crisp AI Line Art.');
+      return;
+    }
+    if (!apiKey.trim()) {
+      setLeftTab('ai');
+      setShowApiPanel(true);
+      setAiBgStatus('Add your Gemini API key in the AI Art tab (left panel), then click 1-Click AI Line Art again.');
+      return;
+    }
+    setIsAiLineArt(true);
+    setAiBgStatus('Converting photo to crisp black-ink line art with Gemini...');
+    try {
+      const sourceForAi = originalBeforeBgRemove || imageSrc;
+      if (!originalBeforeBgRemove) {
+        setOriginalBeforeBgRemove(imageSrc);
+      }
+      const lineArtUrl = await convertPhotoToLineArtWithGemini(apiKey, sourceForAi);
+      pushHistory();
+      setImageSrc(lineArtUrl);
+      setSettings((prev) => ({
+        ...prev,
+        mode: 'line-art',
+        threshold: 210,
+        contrast: 20,
+        cutMode: prev.cutMode === 'ornament-ring' ? 'ornament-ring' : 'contour',
+        cutOuterOnly: true,
+        cutOffsetIn: prev.cutMode === 'ornament-ring' ? prev.cutOffsetIn : 0,
+        cutoutPolygon: null,
+      }));
+      setArtboardTool('move');
+      setAiBgStatus('AI Line Art ready! Adjust Line Darkness or Cutout Offset anytime.');
+    } catch (err) {
+      setAiBgStatus(err instanceof Error ? `AI Line Art failed: ${err.message}` : 'AI Line Art failed.');
+    } finally {
+      setIsAiLineArt(false);
     }
   };
 
@@ -2655,6 +2698,25 @@ export default function LaserStudio() {
                 </>
               )}
             </button>
+            <button
+              type="button"
+              onClick={handleAiLineArt}
+              disabled={isAiLineArt || isAiRemovingBg || imageSrc === BLANK_CANVAS_URL}
+              className="w-full py-2 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 border border-amber-500/50 text-amber-300 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              title="Convert your uploaded photo into crisp black-ink line art on pure white (no dithering) using Gemini"
+            >
+              {isAiLineArt ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Drawing AI Line Art...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-3.5 h-3.5" />
+                  1-Click AI Line Art (No Dither)
+                </>
+              )}
+            </button>
             {aiBgStatus && (
               <p className="text-[10px] text-amber-200/90 leading-snug">{aiBgStatus}</p>
             )}
@@ -2691,12 +2753,13 @@ export default function LaserStudio() {
               1. Engrave Layer (#000000)
             </div>
 
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-zinc-900 border border-zinc-800 text-[11px]">
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-zinc-900 border border-zinc-800 text-[11px]">
               {(
                 [
+                  ['line-art', 'Line Art (No Dither)'],
+                  ['photo-dither', 'Photo Dither'],
                   ['vector', 'B&W Vector'],
                   ['photo-sketch', 'Photo Sketch'],
-                  ['photo-dither', 'Photo Dither'],
                 ] as [ProcessingMode, string][]
               ).map(([m, label]) => (
                 <button
@@ -2707,9 +2770,10 @@ export default function LaserStudio() {
                       ...prev,
                       mode: m,
                       ...(m === 'photo-dither' && prev.gamma === 1.0 ? { gamma: 1.4, sharpen: 50 } : {}),
+                      ...(m === 'line-art' && prev.threshold <= 160 ? { threshold: 210 } : {}),
                     }))
                   }
-                  className={`py-1.5 rounded-md font-medium transition-colors ${settings.mode === m
+                  className={`py-1.5 rounded-md font-medium transition-colors cursor-pointer ${settings.mode === m
                     ? 'bg-zinc-800 text-amber-400 shadow'
                     : 'text-zinc-400 hover:text-zinc-200'
                     }`}
@@ -2718,6 +2782,27 @@ export default function LaserStudio() {
                 </button>
               ))}
             </div>
+
+            {settings.mode === 'line-art' && (
+              <div className="space-y-2 p-2.5 rounded-lg bg-zinc-900/90 border border-amber-500/25">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] text-zinc-300 font-medium">Laser DPI (Crisp 1-Bit)</label>
+                  <select
+                    value={settings.ditherDpi}
+                    onChange={(e) => updateSetting('ditherDpi', Number(e.target.value))}
+                    className="bg-zinc-950 border border-zinc-800 rounded-md px-2 py-1 text-xs text-zinc-200"
+                  >
+                    <option value={150}>150 DPI (Fast)</option>
+                    <option value={200}>200 DPI (Wood)</option>
+                    <option value={250}>250 DPI (Fine)</option>
+                    <option value={300}>300 DPI (Ultra)</option>
+                  </select>
+                </div>
+                <p className="text-[10px] text-zinc-400 leading-snug">
+                  Pure solid black ink on transparent background — zero halftone dots, keeps fine faces, hair &amp; clothing details sharp.
+                </p>
+              </div>
+            )}
 
             {settings.mode === 'photo-dither' && (
               <div className="space-y-2.5 p-2.5 rounded-lg bg-zinc-900/90 border border-zinc-800">
@@ -2873,13 +2958,15 @@ export default function LaserStudio() {
             {settings.mode !== 'photo-dither' && (
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="text-zinc-400">B&amp;W Threshold</span>
+                  <span className="text-zinc-400">
+                    {settings.mode === 'line-art' ? 'Line Darkness (Threshold)' : 'B&W Threshold'}
+                  </span>
                   <span className="font-mono text-zinc-200">{settings.threshold}</span>
                 </div>
                 <input
                   type="range"
                   min={20}
-                  max={235}
+                  max={248}
                   value={settings.threshold}
                   onChange={(e) => updateSetting('threshold', Number(e.target.value))}
                   className="w-full"
@@ -2919,7 +3006,7 @@ export default function LaserStudio() {
               </div>
             )}
 
-            {settings.mode !== 'photo-dither' && (
+            {settings.mode !== 'photo-dither' && settings.mode !== 'line-art' && (
               <>
                 <div>
                   <div className="flex justify-between text-xs mb-1">

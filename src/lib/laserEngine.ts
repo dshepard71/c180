@@ -2,7 +2,7 @@ import { renderOverlaysToSvg, type DesignOverlay } from './designObjects';
 import { BUILTIN_FONTS, type FontEntry } from './fontLibrary';
 import { normalizeCutSvgForC180 } from './c180SvgExport';
 
-export type ProcessingMode = 'vector' | 'photo-sketch' | 'photo-dither';
+export type ProcessingMode = 'vector' | 'line-art' | 'photo-sketch' | 'photo-dither';
 export type DitherAlgo = 'stucki' | 'atkinson' | 'jarvis' | 'floyd';
 export type PhotoMask = 'none' | 'oval' | 'circle' | 'rounded';
 export type CutMode =
@@ -822,6 +822,44 @@ function ditherToDataUrl(
   return canvas.toDataURL('image/png');
 }
 
+/**
+ * High-DPI 1-bit crisp threshold (NO dithering / NO halftone dots) for clean ink line art.
+ * Engraved ink lines are pure opaque black rgba(0, 0, 0, 255); un-engraved background is fully transparent rgba(0, 0, 0, 0).
+ */
+function lineArtToDataUrl(
+  gray: Float32Array,
+  w: number,
+  h: number,
+  threshold: number,
+  invert: boolean
+): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const imgData = ctx.createImageData(w, h);
+  const out = imgData.data;
+
+  for (let i = 0; i < w * h; i++) {
+    const isInk = invert ? gray[i] >= threshold : gray[i] < threshold;
+    const p = i * 4;
+    if (isInk) {
+      out[p] = 0;
+      out[p + 1] = 0;
+      out[p + 2] = 0;
+      out[p + 3] = 255;
+    } else {
+      out[p] = 0;
+      out[p + 1] = 0;
+      out[p + 2] = 0;
+      out[p + 3] = 0;
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+  return canvas.toDataURL('image/png');
+}
+
 interface OrnamentGeom {
   cx: number;
   cy: number;
@@ -1160,8 +1198,8 @@ export function processImageForLaser(
   let mask = buildBinaryMask(vecGray, w, h, settings);
   mask = despeckleMask(mask, w, h, settings.despeckle);
 
-  if (settings.mode === 'photo-dither') {
-    // Render at true laser DPI (up to MAX_DITHER_DIM) so portraits & fine details stay razor sharp!
+  if (settings.mode === 'photo-dither' || settings.mode === 'line-art') {
+    // Render at true laser DPI (up to MAX_DITHER_DIM) so portraits & fine ink lines stay razor sharp!
     const targetPx = Math.min(
       MAX_DITHER_DIM,
       Math.max(900, Math.round(Math.max(artW / PT_PER_INCH, artH / PT_PER_INCH) * settings.ditherDpi))
@@ -1173,13 +1211,15 @@ export function processImageForLaser(
       dData.data,
       dw,
       dh,
-      settings.brightness,
+      settings.mode === 'line-art' ? 0 : settings.brightness,
       settings.contrast,
-      settings.gamma,
-      settings.whitePoint
+      settings.mode === 'line-art' ? 1.0 : settings.gamma,
+      settings.mode === 'line-art' ? 255 : settings.whitePoint
     );
-    dGray = unsharpMask(dGray, dw, dh, settings.sharpen);
-    dGray = applyPhotoMask(dGray, dw, dh, settings.photoMask, settings.maskFeather);
+    if (settings.mode === 'photo-dither') {
+      dGray = unsharpMask(dGray, dw, dh, settings.sharpen);
+      dGray = applyPhotoMask(dGray, dw, dh, settings.photoMask, settings.maskFeather);
+    }
     dGray = applyArtboardMasksAndEraser(
       dGray,
       dw,
@@ -1193,9 +1233,12 @@ export function processImageForLaser(
       settings,
       ornamentGeom
     );
-    const ditherUrl = ditherToDataUrl(dGray, dw, dh, settings.ditherAlgo, settings.invert);
-    // Use SVG 1.1 xlink:href + preserveAspectRatio + pixelated rendering so Illustrator keeps crisp 1-bit dots
-    engraveContent = `    <image x="${offsetX.toFixed(2)}" y="${offsetY.toFixed(2)}" width="${artW.toFixed(2)}" height="${artH.toFixed(2)}" preserveAspectRatio="none" image-rendering="pixelated" xlink:href="${ditherUrl}" />`;
+    const rasterUrl =
+      settings.mode === 'line-art'
+        ? lineArtToDataUrl(dGray, dw, dh, settings.threshold, settings.invert)
+        : ditherToDataUrl(dGray, dw, dh, settings.ditherAlgo, settings.invert);
+    // Use SVG 1.1 xlink:href + preserveAspectRatio + pixelated rendering so Illustrator keeps crisp 1-bit dots/lines
+    engraveContent = `    <image x="${offsetX.toFixed(2)}" y="${offsetY.toFixed(2)}" width="${artW.toFixed(2)}" height="${artH.toFixed(2)}" preserveAspectRatio="none" image-rendering="pixelated" xlink:href="${rasterUrl}" />`;
     engravePathCount = 1;
   } else {
     const rawLoops = traceContours(mask, w, h);

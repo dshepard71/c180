@@ -114,3 +114,79 @@ export async function generateWithGeminiApi(
 
   throw new Error('Gemini API returned no image data. Check that your API key has billing/credits enabled.');
 }
+
+/**
+ * Convert an uploaded photo into crisp black-and-white ink line art on a pure white background
+ * using Gemini image-to-image (preserves facial likeness + fine details like hats, watches, belts, hair).
+ */
+export async function convertPhotoToLineArtWithGemini(
+  apiKey: string,
+  imageDataUrl: string,
+  detailNote = 'faces, expressions, hair, hats, sunglasses, watches, belts, jewelry, shoes, and clothing folds'
+): Promise<string> {
+  // Normalize input photo to a clean JPEG <= 1536px so Gemini processes it quickly and reliably
+  const base64Jpeg = await new Promise<string>((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const maxDim = 1536;
+      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const w = Math.max(1, Math.round((img.naturalWidth || 800) * scale));
+      const h = Math.max(1, Math.round((img.naturalHeight || 800) * scale));
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      const out = c.toDataURL('image/jpeg', 0.92);
+      resolve(out.replace(/^data:image\/[^;]+;base64,/, ''));
+    };
+    img.onerror = () => reject(new Error('Could not read uploaded photo for AI Line Art.'));
+    img.src = imageDataUrl;
+  });
+
+  const prompt =
+    `Create clean, crisp pure black-and-white ink line art outlines of the subject silhouette from this photo on a solid pure white background. ` +
+    `Preserve exact facial likeness, poses, and proportions, and add crisp clean line detail for ${detailNote}. ` +
+    `Use ONLY pure black (#000000) ink lines on a completely pure white (#FFFFFF) background. ` +
+    `Remove the entire photo background. NO gray shading, NO halftone dots, NO watercolor, NO drop shadows, laser-engraving ready.`;
+
+  const model = 'gemini-2.5-flash-image';
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [
+        {
+          parts: [
+            { inlineData: { mimeType: 'image/jpeg', data: base64Jpeg } },
+            { text: prompt },
+          ],
+        },
+      ],
+      generationConfig: {
+        responseModalities: ['IMAGE'],
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini API error (${res.status}): ${errText.slice(0, 240)}`);
+  }
+
+  const json = await res.json();
+  const parts = json?.candidates?.[0]?.content?.parts ?? [];
+  for (const part of parts) {
+    if (part?.inlineData?.data) {
+      const mime = part.inlineData.mimeType || 'image/png';
+      return `data:${mime};base64,${part.inlineData.data}`;
+    }
+  }
+
+  throw new Error('Gemini API returned no line-art image. Check that your API key is valid.');
+}
