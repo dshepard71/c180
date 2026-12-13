@@ -1113,14 +1113,34 @@ export default function LaserStudio() {
 
   const handleAiLineArt = async () => {
     if (isAiLineArt || isAiRemovingBg) return;
-    if (!imageSrc || imageSrc === BLANK_CANVAS_URL) {
-      setAiBgStatus('Upload a photo first to convert it to crisp AI Line Art.');
+
+    // Free Gemini Chat workflow when no API key is saved: copy proven prompt, open Gemini, and prep Line Art mode
+    if (!apiKey.trim()) {
+      const lineArtPrompt =
+        'Give me clean pure black-and-white ink outlines of the silhouette on a pure white background, preserving faces and adding crisp detail for hair, hats, sunglasses, watches, belts, jewelry, shoes, and clothing folds. Pure black ink on solid white background, no gray shading.';
+      try {
+        await navigator.clipboard.writeText(lineArtPrompt);
+      } catch {
+        // ignore clipboard permission fallback
+      }
+      window.open('https://gemini.google.com/app', '_blank', 'noopener,noreferrer');
+      setSettings((prev) => ({
+        ...prev,
+        mode: 'line-art',
+        threshold: 210,
+        contrast: 20,
+        cutMode: prev.cutMode === 'ornament-ring' ? 'ornament-ring' : 'contour',
+        cutOuterOnly: true,
+        cutOffsetIn: prev.cutMode === 'ornament-ring' ? prev.cutOffsetIn : 0,
+      }));
+      setAiBgStatus(
+        'Line-art prompt copied & Gemini opened! Paste prompt + photo in Gemini → Copy Image → press Ctrl+V right here.'
+      );
       return;
     }
-    if (!apiKey.trim()) {
-      setLeftTab('ai');
-      setShowApiPanel(true);
-      setAiBgStatus('Add your Gemini API key in the AI Art tab (left panel), then click 1-Click AI Line Art again.');
+
+    if (!imageSrc || imageSrc === BLANK_CANVAS_URL) {
+      setAiBgStatus('Upload a photo first to convert it to crisp AI Line Art.');
       return;
     }
     setIsAiLineArt(true);
@@ -2701,9 +2721,13 @@ export default function LaserStudio() {
             <button
               type="button"
               onClick={handleAiLineArt}
-              disabled={isAiLineArt || isAiRemovingBg || imageSrc === BLANK_CANVAS_URL}
+              disabled={isAiLineArt || isAiRemovingBg || (Boolean(apiKey.trim()) && imageSrc === BLANK_CANVAS_URL)}
               className="w-full py-2 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 border border-amber-500/50 text-amber-300 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-              title="Convert your uploaded photo into crisp black-ink line art on pure white (no dithering) using Gemini"
+              title={
+                apiKey.trim()
+                  ? 'Convert your uploaded photo into crisp black-ink line art on pure white using Gemini'
+                  : 'Copy proven line-art prompt, open Gemini chat, and prep Line Art (No Dither) mode for Ctrl+V'
+              }
             >
               {isAiLineArt ? (
                 <>
@@ -2713,7 +2737,7 @@ export default function LaserStudio() {
               ) : (
                 <>
                   <Sparkles className="w-3.5 h-3.5" />
-                  1-Click AI Line Art (No Dither)
+                  {apiKey.trim() ? '1-Click AI Line Art (No Dither)' : 'Copy Line-Art Prompt + Open Gemini'}
                 </>
               )}
             </button>
