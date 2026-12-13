@@ -534,7 +534,7 @@ function traceContours(mask: Uint8Array, w: number, h: number): Point[][] {
           break;
         case 5:
           addSeg(leftX, leftY, topX, topY);
-          addSeg(bottomX, bottomY, rightX, rightY);
+          addSeg(rightX, rightY, bottomX, bottomY);
           break;
         case 6:
           addSeg(bottomX, bottomY, topX, topY);
@@ -550,7 +550,7 @@ function traceContours(mask: Uint8Array, w: number, h: number): Point[][] {
           break;
         case 10:
           addSeg(topX, topY, rightX, rightY);
-          addSeg(leftX, leftY, bottomX, bottomY);
+          addSeg(bottomX, bottomY, leftX, leftY);
           break;
         case 11:
           addSeg(topX, topY, rightX, rightY);
