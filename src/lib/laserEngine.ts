@@ -81,8 +81,9 @@ interface Point {
 }
 
 const PT_PER_INCH = 72; // Adobe Illustrator native SVG coordinate unit (72pt = 1in)
-const MAX_VECTOR_DIM = 680; // Crisp & fast for vector tracing
-const MAX_DITHER_DIM = 2200; // High-DPI resolution for crisp photo dithering
+const MAX_VECTOR_DIM = 680; // Fast grid for contour cutline & alpha silhouette
+const MAX_VECTOR_TRACE_DIM = 1600; // High-res grid for razor-sharp B&W Vector smooth tracing
+const MAX_DITHER_DIM = 3600; // High-DPI resolution (up to 500 DPI) for crisp photo dithering & 1-bit line art
 
 /**
  * Load an image (data URL or HTMLImageElement) onto an offscreen canvas scaled to maxDim.
@@ -1241,12 +1242,48 @@ export function processImageForLaser(
     engraveContent = `    <image x="${offsetX.toFixed(2)}" y="${offsetY.toFixed(2)}" width="${artW.toFixed(2)}" height="${artH.toFixed(2)}" preserveAspectRatio="none" image-rendering="pixelated" xlink:href="${rasterUrl}" />`;
     engravePathCount = 1;
   } else {
-    const rawLoops = traceContours(mask, w, h);
+    // High-resolution vector trace (up to 1600px) so fine ink lines, eyes, smiles & details stay silky-smooth!
+    const traceDim = settings.mode === 'vector' ? MAX_VECTOR_TRACE_DIM : MAX_VECTOR_DIM;
+    let traceMask = mask;
+    let traceW = w;
+    let traceH = h;
+    let traceScaleX = fitScale;
+    let traceScaleY = fitScale;
+
+    if (traceDim > MAX_VECTOR_DIM) {
+      const { canvas: hiCanvas, w: hw, h: hh } = imageToCanvas(img, traceDim);
+      const hiCtx = hiCanvas.getContext('2d', { willReadFrequently: true })!;
+      const hiData = hiCtx.getImageData(0, 0, hw, hh);
+      let hiGray = toGrayscale(hiData.data, hw, hh, settings.brightness, settings.contrast, 1.0);
+      hiGray = applyArtboardMasksAndEraser(
+        hiGray,
+        hw,
+        hh,
+        offsetX,
+        offsetY,
+        artW,
+        artH,
+        widthPt,
+        heightPt,
+        settings,
+        ornamentGeom
+      );
+      traceMask = buildBinaryMask(hiGray, hw, hh, settings);
+      if (settings.despeckle > 0) {
+        traceMask = despeckleMask(traceMask, hw, hh, settings.despeckle);
+      }
+      traceW = hw;
+      traceH = hh;
+      traceScaleX = artW / hw;
+      traceScaleY = artH / hh;
+    }
+
+    const rawLoops = traceContours(traceMask, traceW, traceH);
     const paths: string[] = [];
     for (const loop of rawLoops) {
       const simplified = simplifyClosedPolygon(loop, settings.simplify);
       const smoothed = chaikinSmooth(simplified, settings.smoothness);
-      const d = polygonToSvgPath(smoothed, fitScale, fitScale, offsetX, offsetY);
+      const d = polygonToSvgPath(smoothed, traceScaleX, traceScaleY, offsetX, offsetY);
       if (d) paths.push(d);
     }
     engravePathCount = paths.length;

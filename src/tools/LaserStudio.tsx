@@ -105,9 +105,9 @@ const DEFAULT_SETTINGS: LaserSettings = {
   eraserStrokes: [],
   cutoutPolygon: null,
   invert: false,
-  despeckle: 6,
-  simplify: 1.1,
-  smoothness: 1,
+  despeckle: 0,
+  simplify: 0.6,
+  smoothness: 2,
   edgeStrength: 55,
   cutMode: 'none',
   cutOffsetIn: 0.2,
@@ -1126,15 +1126,18 @@ export default function LaserStudio() {
       window.open('https://gemini.google.com/app', '_blank', 'noopener,noreferrer');
       setSettings((prev) => ({
         ...prev,
-        mode: 'line-art',
-        threshold: 210,
+        mode: 'vector',
+        threshold: 205,
         contrast: 20,
+        despeckle: 0,
+        simplify: 0.6,
+        smoothness: 2,
         cutMode: prev.cutMode === 'ornament-ring' ? 'ornament-ring' : 'contour',
         cutOuterOnly: true,
         cutOffsetIn: prev.cutMode === 'ornament-ring' ? prev.cutOffsetIn : 0,
       }));
       setAiBgStatus(
-        'Line-art prompt copied & Gemini opened! Paste prompt + photo in Gemini → Copy Image → press Ctrl+V right here.'
+        'Line-art prompt copied & Gemini opened! Paste prompt + photo in Gemini → Copy Image → press Ctrl+V right here for smooth B&W Vectors.'
       );
       return;
     }
@@ -2820,6 +2823,8 @@ export default function LaserStudio() {
                     <option value={200}>200 DPI (Wood)</option>
                     <option value={250}>250 DPI (Fine)</option>
                     <option value={300}>300 DPI (Ultra)</option>
+                    <option value={400}>400 DPI (Crisp)</option>
+                    <option value={500}>500 DPI (Smooth)</option>
                   </select>
                 </div>
                 <p className="text-[10px] text-zinc-400 leading-snug">
