@@ -175,9 +175,9 @@ function collapseCollinear(pts: IntPt[]): FloatPt[] {
 }
 
 /**
- * Sub-pixel staircase smoothing: replaces 1-pixel staircase steps along diagonals with
- * their exact diagonal midpoints BEFORE Douglas-Peucker, so 45° / shallow ink strokes
- * become clean straight/curved vectors with zero jagged steps while preserving sharp tips.
+ * Sub-pixel staircase smoothing: eliminates 1-pixel horizontal/vertical pixel jogs
+ * (both 45° staircases AND shallow/steep slopes like 10px down + 1px right)
+ * while preserving genuine corners and acute tips.
  */
 function smoothPixelStaircase(pts: FloatPt[]): FloatPt[] {
   const n = pts.length;
@@ -189,8 +189,8 @@ function smoothPixelStaircase(pts: FloatPt[]): FloatPt[] {
     const next = pts[(i + 1) % n];
     const d1 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
     const d2 = Math.hypot(next.x - curr.x, next.y - curr.y);
-    // Only pull in 1-pixel staircase corners (both adjacent segments are short <= 2px)
-    if (d1 <= 2.1 && d2 <= 2.1) {
+    // Smooth whenever at least one adjacent edge is a 1-2px pixel step (eliminates steep & shallow stair-stepping)
+    if (d1 <= 2.1 || d2 <= 2.1) {
       out[i] = {
         x: 0.25 * prev.x + 0.5 * curr.x + 0.25 * next.x,
         y: 0.25 * prev.y + 0.5 * curr.y + 0.25 * next.y,
@@ -333,8 +333,12 @@ function polygonToPotraceBezierD(
     let alpha = dd > 1e-6 ? (4 / 3) * (1 - 0.5 / dd) : 0;
     if (alpha < 0.55) alpha = 0.55;
 
-    // Sharp corner if Potrace alpha >= alphaMax OR turning angle is sharper than ~65° (cosTurn < 0.42)
-    if (alpha >= alphaMax || cosTurn < 0.42) {
+    // Sharp corner ONLY on genuine corners (not 1-2px pixel jogs):
+    // - Acute tips (< 75° / cosTurn < -0.25) always stay razor-pointed (hair tips, eyelashes)
+    // - Regular corners require both adjacent segments > 2.5px so pixel steps become smooth cubic Beziers
+    const isGenuineCorner =
+      cosTurn < -0.25 || (len1 > 2.5 && len2 > 2.5 && (alpha >= alphaMax || cosTurn < 0.25));
+    if (isGenuineCorner) {
       cmds.push(`L ${fmt(tx(pCurr.x))} ${fmt(ty(pCurr.y))}`);
       cmds.push(`L ${fmt(tx(mNext.x))} ${fmt(ty(mNext.y))}`);
     } else {
@@ -369,15 +373,17 @@ export function tracePotracePaths(
 ): string[] {
   const turdSize = options.turdSize ?? 2;
   const alphaMax = options.alphaMax ?? 1.0;
-  const simplifyEps = options.simplifyEps ?? 0.75;
+  const simplifyEps = Math.max(0.85, options.simplifyEps ?? 0.9);
 
   const rawPaths = extractPotracePaths(mask, w, h, turdSize);
   const svgPaths: string[] = [];
 
   for (const rp of rawPaths) {
     const collapsed = collapseCollinear(rp.pts);
-    const destepped = smoothPixelStaircase(collapsed);
-    const poly = simplifyClosed(destepped, simplifyEps);
+    // Simplify pixel grid first (absorbs 1px jogs along steep/shallow edges), then destep remaining micro-jogs
+    const preSimplified = simplifyClosed(collapsed, Math.max(0.85, simplifyEps));
+    const destepped = smoothPixelStaircase(preSimplified);
+    const poly = simplifyClosed(destepped, simplifyEps * 0.65);
     const d = polygonToPotraceBezierD(poly, alphaMax, scaleX, scaleY, offsetX, offsetY);
     if (d) svgPaths.push(d);
   }
