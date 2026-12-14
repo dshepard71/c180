@@ -460,6 +460,108 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
   const [portDesc, setPortDesc] = useState('');
   const [portPhoto, setPortPhoto] = useState<string | undefined>(undefined);
   const [editingPortId, setEditingPortId] = useState<string | null>(null);
+  const [portDropActive, setPortDropActive] = useState<boolean>(false);
+  const [portDropNotice, setPortDropNotice] = useState<string | null>(null);
+
+  const attachOrCreatePortfolioImage = async (fileOrBlob: Blob, suggestedName?: string) => {
+    const url = await compressPhotoToDataUrl(fileOrBlob as File);
+    if (editingPortId) {
+      setData((prev) => ({
+        ...prev,
+        portfolio: prev.portfolio.map((x) => (x.id === editingPortId ? { ...x, photoDataUrl: url } : x)),
+      }));
+      setPortDropNotice('Updated photo on selected portfolio item!');
+      return;
+    }
+    if (portName.trim()) {
+      setPortPhoto(url);
+      setPortDropNotice('Photo attached — click + Add to save!');
+      return;
+    }
+    const cleanTitle = (suggestedName || '')
+      .replace(/\.[^.]+$/, '')
+      .replace(/[_-]+/g, ' ')
+      .trim();
+    const newId = `port-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    setData((prev) => ({
+      ...prev,
+      portfolio: [
+        {
+          id: newId,
+          itemName: cleanTitle || 'New Shop Piece',
+          category: portCat,
+          startingPrice: 0,
+          description: '',
+          photoDataUrl: url,
+        },
+        ...prev.portfolio,
+      ],
+    }));
+    setEditingPortId(newId);
+    setPortDropNotice('Photo added! Give it a name & price below, then click Done.');
+  };
+
+  // Support Ctrl+V paste from Google Photos / clipboard directly while on the Portfolio tab
+  useEffect(() => {
+    if (subTab !== 'portfolio') return;
+    const onPaste = async (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (!blob) continue;
+          e.preventDefault();
+          try {
+            await attachOrCreatePortfolioImage(blob, 'New Shop Piece');
+          } catch {
+            setPortDropNotice('Could not read pasted image.');
+          }
+          break;
+        }
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subTab, editingPortId, portName, portCat]);
+
+  const handlePortfolioDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setPortDropActive(false);
+    setPortDropNotice(null);
+
+    // 1. Local files dragged from Windows Explorer / Desktop
+    const files = Array.from(e.dataTransfer.files || []).filter((f) => f.type.startsWith('image/'));
+    if (files.length > 0) {
+      for (const f of files) {
+        await attachOrCreatePortfolioImage(f, f.name);
+      }
+      return;
+    }
+
+    // 2. Image dragged directly from a browser tab (e.g. Google Photos)
+    const html = e.dataTransfer.getData('text/html') || '';
+    const srcMatch = html.match(/<img[^>]+src=["']([^"']+)["']/i);
+    const imgUrl = srcMatch?.[1] || e.dataTransfer.getData('text/uri-list') || '';
+    if (imgUrl && /^https?:\/\//i.test(imgUrl)) {
+      try {
+        const res = await fetch(imgUrl, { mode: 'cors' });
+        if (!res.ok) throw new Error('CORS blocked');
+        const blob = await res.blob();
+        if (!blob.type.startsWith('image/')) throw new Error('Not an image');
+        await attachOrCreatePortfolioImage(blob, 'New Shop Piece');
+        return;
+      } catch {
+        setPortDropNotice(
+          'Google Photos blocks direct browser drag — right-click the photo in Google Photos → Copy Image, then press Ctrl+V right here!'
+        );
+        return;
+      }
+    }
+
+    setPortDropNotice('Drop an image file here, or Copy Image in Google Photos and press Ctrl+V.');
+  };
 
   const handleAddPortfolio = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1669,6 +1771,28 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                 </button>
               </div>
             </form>
+
+            {/* Drag & Drop / Google Photos Paste Bar */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setPortDropActive(true);
+              }}
+              onDragLeave={() => setPortDropActive(false)}
+              onDrop={(e) => void handlePortfolioDrop(e)}
+              className={`p-3.5 rounded-2xl border-2 border-dashed text-center text-xs transition-colors ${
+                portDropActive
+                  ? 'border-amber-400 bg-amber-500/15 text-amber-200'
+                  : 'border-zinc-700/80 bg-zinc-900/40 text-zinc-400'
+              }`}
+            >
+              <div className="font-semibold text-zinc-200">
+                Drag &amp; drop photos here — or in Google Photos, right-click → <span className="text-amber-300">Copy Image</span> and press <span className="font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-amber-300">Ctrl+V</span>
+              </div>
+              {portDropNotice && (
+                <div className="mt-1.5 text-[11px] text-amber-300 font-medium">{portDropNotice}</div>
+              )}
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {data.portfolio.map((p) => (

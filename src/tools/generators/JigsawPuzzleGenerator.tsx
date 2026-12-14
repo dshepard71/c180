@@ -1,9 +1,13 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { Download, Puzzle, Shuffle, Upload, Trash2, AlertTriangle } from 'lucide-react';
+import { Download, Puzzle, Shuffle, Upload, Trash2, AlertTriangle, Type } from 'lucide-react';
+import type * as opentype from 'opentype.js';
 import NumericInput from '../../components/NumericInput';
 import {
   buildC180SheetSvg,
+  buildNormalizedTextOutline,
   downloadSvgFile,
+  loadBundledFont,
+  preloadAllBundledFonts,
   PT_PER_INCH,
   type GeneratedLaserItem,
 } from '../../lib/generatorEngine';
@@ -137,6 +141,31 @@ export default function JigsawPuzzleGenerator() {
   const [includeTray, setIncludeTray] = useState<boolean>(false);
   const [trayBorderIn, setTrayBorderIn] = useState<number>(0.4);
 
+  // Optional Engraved Text Overlay (pure vector outlines, GCC C180 safe)
+  const [customText, setCustomText] = useState<string>('');
+  const [textPosition, setTextPosition] = useState<'top' | 'center' | 'bottom'>('bottom');
+  const [textFontId, setTextFontId] = useState<string>('bundled:anton');
+  const [textSizeIn, setTextSizeIn] = useState<number>(0.45);
+  const [loadedFont, setLoadedFont] = useState<opentype.Font | null>(null);
+
+  useEffect(() => {
+    preloadAllBundledFonts();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    loadBundledFont(textFontId)
+      .then((f) => {
+        if (active) setLoadedFont(f);
+      })
+      .catch(() => {
+        if (active) setLoadedFont(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [textFontId]);
+
   // Artwork & Engrave state
   const [imageSrc, setImageSrc] = useState<string | null>(null);
   const [imageName, setImageName] = useState<string>('custom-puzzle');
@@ -242,6 +271,29 @@ export default function JigsawPuzzleGenerator() {
       }
     }
 
+    // 1b. Optional Vector Custom Text Overlay (pure black vector <path>, zero white rects)
+    if (customText.trim() && loadedFont) {
+      let fsPt = Math.max(10, textSizeIn * PT_PER_INCH);
+      let out = buildNormalizedTextOutline(loadedFont, customText.trim(), fsPt, 1.0);
+      const maxTextW = wPt * 0.88;
+      if (out.widthPt > maxTextW && out.widthPt > 0) {
+        fsPt *= maxTextW / out.widthPt;
+        out = buildNormalizedTextOutline(loadedFont, customText.trim(), fsPt, 0.8);
+      }
+      if (out.pathD) {
+        const tx = (wPt - out.widthPt) * 0.5;
+        const padY = Math.max(10, hPt * 0.06);
+        const ty =
+          textPosition === 'top'
+            ? padY
+            : textPosition === 'center'
+            ? (hPt - out.heightPt) * 0.5
+            : Math.max(padY, hPt - out.heightPt - padY);
+        const textPathSvg = `<g transform="translate(${tx.toFixed(2)}, ${ty.toFixed(2)})"><path d="${out.pathD}" fill="#000000" stroke="none" /></g>`;
+        engraveInnerSvg = engraveInnerSvg ? `${engraveInnerSvg}\n${textPathSvg}` : textPathSvg;
+      }
+    }
+
     // 2. Interlocking single-line puzzle cut seams (interior first, outer perimeter last)
     const { internalPaths, outerPath } = buildJigsawCutPaths(
       wPt,
@@ -307,6 +359,10 @@ export default function JigsawPuzzleGenerator() {
     brightness,
     contrast,
     gamma,
+    customText,
+    textPosition,
+    textSizeIn,
+    loadedFont,
   ]);
 
   const pieceCount = Math.max(2, Math.round(cols)) * Math.max(2, Math.round(rows));
@@ -586,6 +642,60 @@ export default function JigsawPuzzleGenerator() {
               <Shuffle className="w-3.5 h-3.5 text-amber-400" />
               Randomize Puzzle Tabs
             </button>
+          </div>
+
+          {/* Optional Engraved Text Overlay */}
+          <div className="pt-2 border-t border-zinc-800 space-y-2 text-xs">
+            <label className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-300">
+              <Type className="w-3.5 h-3.5 text-amber-400" />
+              3. Custom Engraved Text (Optional)
+            </label>
+            <input
+              type="text"
+              value={customText}
+              onChange={(e) => setCustomText(e.target.value)}
+              placeholder="e.g. THE SHEPARD FAMILY · 2026"
+              className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5 text-zinc-100"
+            />
+            {customText.trim() && (
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[10px] text-zinc-400 mb-0.5">Position</label>
+                  <select
+                    value={textPosition}
+                    onChange={(e) => setTextPosition(e.target.value as 'top' | 'center' | 'bottom')}
+                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1 text-zinc-200"
+                  >
+                    <option value="top">Top</option>
+                    <option value="center">Center</option>
+                    <option value="bottom">Bottom</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] text-zinc-400 mb-0.5">Font</label>
+                  <select
+                    value={textFontId}
+                    onChange={(e) => setTextFontId(e.target.value)}
+                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1 text-zinc-200"
+                  >
+                    <option value="bundled:anton">Bold Block</option>
+                    <option value="bundled:playfair">Classic Serif</option>
+                    <option value="bundled:pacifico">Script</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] text-zinc-400 mb-0.5">Height (in)</label>
+                  <NumericInput
+                    min={0.18}
+                    max={1.5}
+                    decimals={2}
+                    value={textSizeIn}
+                    onChange={setTextSizeIn}
+                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1 text-zinc-200"
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Optional Tray */}
