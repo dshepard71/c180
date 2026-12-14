@@ -1,6 +1,7 @@
 import { renderOverlaysToSvg, type DesignOverlay } from './designObjects';
 import { BUILTIN_FONTS, type FontEntry } from './fontLibrary';
 import { normalizeCutSvgForC180 } from './c180SvgExport';
+import { tracePotracePaths } from './potraceTracer';
 
 export type ProcessingMode = 'vector' | 'line-art' | 'photo-sketch' | 'photo-dither';
 export type DitherAlgo = 'stucki' | 'atkinson' | 'jarvis' | 'floyd';
@@ -1278,13 +1279,25 @@ export function processImageForLaser(
       traceScaleY = artH / hh;
     }
 
-    const rawLoops = traceContours(traceMask, traceW, traceH);
-    const paths: string[] = [];
-    for (const loop of rawLoops) {
-      const simplified = simplifyClosedPolygon(loop, settings.simplify);
-      const smoothed = chaikinSmooth(simplified, settings.smoothness);
-      const d = polygonToSvgPath(smoothed, traceScaleX, traceScaleY, offsetX, offsetY);
-      if (d) paths.push(d);
+    let paths: string[];
+    if (settings.mode === 'vector') {
+      // Illustrator-grade Potrace corner-preserving cubic Bezier tracing!
+      const alphaMax =
+        settings.smoothness <= 0 ? 0.0 : settings.smoothness === 1 ? 0.9 : settings.smoothness === 2 ? 1.05 : 1.25;
+      paths = tracePotracePaths(traceMask, traceW, traceH, traceScaleX, traceScaleY, offsetX, offsetY, {
+        turdSize: Math.max(1, settings.despeckle),
+        alphaMax,
+        simplifyEps: Math.max(0.35, settings.simplify),
+      });
+    } else {
+      const rawLoops = traceContours(traceMask, traceW, traceH);
+      paths = [];
+      for (const loop of rawLoops) {
+        const simplified = simplifyClosedPolygon(loop, settings.simplify);
+        const smoothed = chaikinSmooth(simplified, settings.smoothness);
+        const d = polygonToSvgPath(smoothed, traceScaleX, traceScaleY, offsetX, offsetY);
+        if (d) paths.push(d);
+      }
     }
     engravePathCount = paths.length;
     if (paths.length > 0) {
