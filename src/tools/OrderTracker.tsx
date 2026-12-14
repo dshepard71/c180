@@ -23,6 +23,7 @@ import {
   type OrderStatus,
   type ShopOrder,
 } from '../types/shop';
+import type { QuoteRequest } from '../types/business';
 
 const DEFAULT_RECIPES: FinishRecipe[] = [
   {
@@ -59,9 +60,20 @@ interface OrderTrackerProps {
   setOrders: React.Dispatch<React.SetStateAction<ShopOrder[]>>;
   onEditOrderQuote: (order: ShopOrder) => void;
   onLogOrderAsSale?: (order: ShopOrder, state: 'ME' | 'NH', paymentMethod: string) => void;
+  quoteRequests?: QuoteRequest[];
+  onConvertQuoteRequest?: (req: QuoteRequest) => void;
+  onDismissQuoteRequest?: (id: string) => void;
 }
 
-export default function OrderTracker({ orders, setOrders, onEditOrderQuote, onLogOrderAsSale }: OrderTrackerProps) {
+export default function OrderTracker({
+  orders,
+  setOrders,
+  onEditOrderQuote,
+  onLogOrderAsSale,
+  quoteRequests = [],
+  onConvertQuoteRequest,
+  onDismissQuoteRequest,
+}: OrderTrackerProps) {
   const [subTab, setSubTab] = useState<'orders' | 'finishes'>('orders');
   const [statusFilter, setStatusFilter] = useState<string>('Active');
   const [search, setSearch] = useState<string>('');
@@ -338,6 +350,76 @@ export default function OrderTracker({ orders, setOrders, onEditOrderQuote, onLo
 
         {subTab === 'orders' ? (
           <>
+            {/* Incoming Public Storefront Quote Requests */}
+            {quoteRequests.length > 0 && (
+              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/40 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                    Incoming Quote Requests from Public Site ({quoteRequests.length})
+                  </div>
+                </div>
+                <div className="space-y-2.5">
+                  {quoteRequests.map((req) => (
+                    <div
+                      key={req.id}
+                      className="p-3.5 rounded-xl bg-zinc-950/90 border border-zinc-800 flex flex-col sm:flex-row sm:items-start justify-between gap-3 text-xs"
+                    >
+                      <div className="flex gap-3 min-w-0">
+                        {req.photoDataUrl && (
+                          <img
+                            src={req.photoDataUrl}
+                            alt="Customer reference"
+                            className="w-14 h-14 rounded-lg object-cover border border-zinc-700 shrink-0"
+                          />
+                        )}
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-white text-sm">{req.customerName}</span>
+                            <span className="text-amber-300 font-medium">{req.contact}</span>
+                            <span className="px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 text-[10px]">
+                              {req.projectType}
+                            </span>
+                            {req.dimensions && (
+                              <span className="text-zinc-400 text-[11px]">{req.dimensions}</span>
+                            )}
+                          </div>
+                          {req.referenceItem && (
+                            <div className="text-[11px] text-amber-200/80">
+                              Inspired by portfolio item: <strong>{req.referenceItem}</strong>
+                            </div>
+                          )}
+                          <p className="text-zinc-300 whitespace-pre-wrap leading-relaxed">{req.details}</p>
+                          <div className="text-[10px] text-zinc-500">
+                            {req.deliveryPreference} &bull; Received {req.createdAt.slice(0, 10)}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {onConvertQuoteRequest && (
+                          <button
+                            type="button"
+                            onClick={() => onConvertQuoteRequest(req)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 font-semibold cursor-pointer"
+                          >
+                            + Convert to Order
+                          </button>
+                        )}
+                        {onDismissQuoteRequest && (
+                          <button
+                            type="button"
+                            onClick={() => onDismissQuoteRequest(req.id)}
+                            className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-400 hover:text-red-300 cursor-pointer"
+                          >
+                            Dismiss
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Summary KPI Strip */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <div className="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800">

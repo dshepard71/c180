@@ -13,6 +13,7 @@ import {
   Home,
   MapPin,
   PawPrint,
+  Puzzle,
   Sparkles,
   Sprout,
   Tag,
@@ -36,6 +37,7 @@ import LuggageTagGenerator from './generators/LuggageTagGenerator';
 import FingerJointBoxGenerator from './generators/FingerJointBoxGenerator';
 import DoorHangerGenerator from './generators/DoorHangerGenerator';
 import CakeTopperGenerator from './generators/CakeTopperGenerator';
+import JigsawPuzzleGenerator from './generators/JigsawPuzzleGenerator';
 
 type ActiveGenerator =
   | 'gallery'
@@ -54,7 +56,8 @@ type ActiveGenerator =
   | 'luggage-tag'
   | 'finger-box'
   | 'door-hanger'
-  | 'cake-topper';
+  | 'cake-topper'
+  | 'jigsaw-puzzle';
 
 const NAV_TABS: { id: Exclude<ActiveGenerator, 'gallery'>; label: string }[] = [
   { id: 'name-keychain', label: 'Keychains' },
@@ -73,6 +76,7 @@ const NAV_TABS: { id: Exclude<ActiveGenerator, 'gallery'>; label: string }[] = [
   { id: 'finger-box', label: 'Finger Box' },
   { id: 'door-hanger', label: 'Door Hanger' },
   { id: 'cake-topper', label: 'Cake Topper' },
+  { id: 'jigsaw-puzzle', label: 'Jigsaw Puzzle' },
 ];
 
 export default function LaserGenerators() {
@@ -124,6 +128,7 @@ export default function LaserGenerators() {
           {activeGen === 'finger-box' && <FingerJointBoxGenerator />}
           {activeGen === 'door-hanger' && <DoorHangerGenerator />}
           {activeGen === 'cake-topper' && <CakeTopperGenerator />}
+          {activeGen === 'jigsaw-puzzle' && <JigsawPuzzleGenerator />}
         </div>
       </div>
     );
@@ -140,7 +145,7 @@ export default function LaserGenerators() {
             </div>
             <h1 className="text-2xl font-bold text-white">One-Click SVG Generators</h1>
             <p className="text-sm text-zinc-400 mt-1">
-              16 parametric craft-fair &amp; custom-order makers that export straight to Adobe Illustrator with exact{' '}
+              17 parametric craft-fair &amp; custom-order makers that export straight to Adobe Illustrator with exact{' '}
               <span className="text-red-400 font-semibold">0.001&quot; Red Cut</span> and{' '}
               <span className="text-zinc-200 font-semibold">Black Engrave</span> layers.
             </p>
@@ -847,6 +852,49 @@ export default function LaserGenerators() {
               </div>
               <p className="text-xs text-zinc-400 leading-relaxed">
                 Welded wedding, birthday, or anniversary cake toppers (Mr &amp; Mrs, Happy Birthday, 50 Years) with 1, 2, or 0 stakes.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="mt-4 w-full py-2.5 px-3 rounded-xl bg-amber-500 group-hover:bg-amber-400 text-zinc-950 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
+            >
+              Use Generator <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* 17. Jigsaw Puzzle Generator */}
+          <div
+            onClick={() => setActiveGen('jigsaw-puzzle')}
+            className="group cursor-pointer bg-zinc-900 hover:bg-zinc-900/80 border border-zinc-800 hover:border-amber-500/60 rounded-2xl p-5 flex flex-col justify-between transition-all"
+          >
+            <div>
+              <div className="h-36 rounded-xl bg-zinc-950 border border-zinc-800 mb-4 flex items-center justify-center p-3 overflow-hidden">
+                <svg viewBox="0 0 180 130" className="w-full h-full">
+                  <rect x="20" y="15" width="140" height="100" rx="10" fill="#18181b" stroke="#ef4444" strokeWidth="2" />
+                  <path
+                    d="M 20 65 L 55 65 C 58 65 56 54 67 54 C 78 54 76 65 79 65 L 105 65 C 108 65 106 76 117 76 C 128 76 126 65 129 65 L 160 65"
+                    fill="none"
+                    stroke="#ef4444"
+                    strokeWidth="2"
+                  />
+                  <path
+                    d="M 90 15 L 90 36 C 90 39 101 37 101 46 C 101 55 90 53 90 56 L 90 78 C 90 81 79 79 79 88 C 79 97 90 95 90 98 L 90 115"
+                    fill="none"
+                    stroke="#ef4444"
+                    strokeWidth="2"
+                  />
+                </svg>
+              </div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <Puzzle className="w-4 h-4 text-amber-400" /> Photo Jigsaw Puzzle
+                </h2>
+                <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                  New
+                </span>
+              </div>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Engrave any photo (Photo Dither or Potrace B&amp;W Vector) and cut single-line interlocking puzzle pieces with an optional matching tray.
               </p>
             </div>
             <button

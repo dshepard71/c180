@@ -1,9 +1,36 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isOwner() {
+      return request.auth != null && request.auth.token.email == 'djdshep@gmail.com';
+    }
+
+    // Public read-only Portfolio gallery for Shep's Custom Woodworks storefront
+    match /portfolio/{docId} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    // Public read-only Upcoming Craft Fairs & Markets (sanitized — no booth fees)
+    match /publicEvents/{docId} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    // Public customer Quote Request submissions (write-only for visitors; only owner can read/manage)
+    match /quoteRequests/{docId} {
+      allow create: if request.resource.data.customerName is string
+        && request.resource.data.customerName.size() > 0
+        && request.resource.data.customerName.size() <= 120
+        && request.resource.data.contact is string
+        && request.resource.data.contact.size() > 0
+        && request.resource.data.contact.size() <= 160;
+      allow read, update, delete: if isOwner();
+    }
+
+    // Everything else (sales, expenses, mileage, events, orders, assets, settings) is strictly owner-only
     match /{document=**} {
-      allow read, write: if request.auth != null
-        && request.auth.token.email == 'djdshep@gmail.com';
+      allow read, write: if isOwner();
     }
   }
 }

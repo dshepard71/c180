@@ -15,6 +15,7 @@ import {
   Sparkles,
   MoreHorizontal,
   X,
+  Globe,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import BusinessDashboard from './tools/BusinessDashboard';
@@ -25,15 +26,19 @@ import PhotoStager from './tools/PhotoStager';
 import QuoteCalculator from './tools/QuoteCalculator';
 import OrderTracker from './tools/OrderTracker';
 import CutListOptimizer from './tools/CutListOptimizer';
+import PublicStorefront from './tools/PublicStorefront';
 import { ORDERS_STORAGE_KEY, type ShopOrder } from './types/shop';
 import {
   BUSINESS_STORAGE_KEY,
   EMPTY_BUSINESS_DATA,
   type BusinessData,
+  type QuoteRequest,
 } from './types/business';
 import {
   ALLOWED_OWNER_EMAIL,
+  deleteQuoteRequest,
   loadAllFromFirestore,
+  loadQuoteRequests,
   signInWithGoogleOwner,
   signOutOwner,
   subscribeToAuth,
@@ -50,6 +55,8 @@ export default function App() {
   const [syncError, setSyncError] = useState<string | null>(null);
 
   const [activeTool, setActiveTool] = useState<HubTool>('dashboard');
+  const [previewPublicSite, setPreviewPublicSite] = useState<boolean>(false);
+  const [quoteRequests, setQuoteRequests] = useState<QuoteRequest[]>([]);
   const [laserSubView, setLaserSubView] = useState<'studio' | 'generators'>('studio');
   const [businessSubTab, setBusinessSubTab] = useState<BusinessSubTab>('sales');
   const [editingOrderForQuote, setEditingOrderForQuote] = useState<ShopOrder | null>(null);
@@ -138,6 +145,9 @@ export default function App() {
         }
         cloudLoadedRef.current = true;
         setSyncState('synced');
+        // Also load incoming customer quote requests from the public storefront
+        const reqs = await loadQuoteRequests();
+        if (!cancelled) setQuoteRequests(reqs);
       } catch (err) {
         if (!cancelled) {
           setSyncState('error');
@@ -255,50 +265,79 @@ export default function App() {
     setActiveTool(tool);
   };
 
-  // --- PRIVATE OWNER LOCK SCREEN ---
+  const handleConvertQuoteRequest = async (req: QuoteRequest) => {
+    const newOrder: ShopOrder = {
+      id: `ord-${Date.now()}`,
+      customerName: req.customerName,
+      contact: req.contact,
+      title: req.referenceItem ? `${req.projectType} (like ${req.referenceItem})` : req.projectType,
+      category: req.projectType.toLowerCase().includes('sign')
+        ? 'Carved Sign'
+        : req.projectType.toLowerCase().includes('furniture')
+        ? 'Furniture Build'
+        : req.projectType.toLowerCase().includes('ornament') || req.projectType.toLowerCase().includes('laser')
+        ? 'Laser / Ornaments'
+        : 'Custom',
+      woodMaterial: '',
+      dimensions: req.dimensions || '',
+      finishRecipe: '',
+      notes: `${req.details}${req.deliveryPreference ? `\nDelivery: ${req.deliveryPreference}` : ''}`,
+      status: 'Inquiry',
+      dueDate: '',
+      totalPrice: 0,
+      depositPaid: 0,
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+    setOrders((prev) => [newOrder, ...prev]);
+    setQuoteRequests((prev) => prev.filter((q) => q.id !== req.id));
+    try {
+      await deleteQuoteRequest(req.id);
+    } catch {
+      // ignore if offline
+    }
+  };
+
+  const handleDismissQuoteRequest = async (id: string) => {
+    setQuoteRequests((prev) => prev.filter((q) => q.id !== id));
+    try {
+      await deleteQuoteRequest(id);
+    } catch {
+      // ignore
+    }
+  };
+
+  // --- PUBLIC STOREFRONT (when not signed in) & OWNER PREVIEW ---
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-zinc-950 text-zinc-300 flex items-center justify-center">
-        <Loader2 className="w-6 h-6 animate-spin text-amber-400" />
+      <div className="min-h-screen bg-[#F7F2E8] text-[#6B5444] flex items-center justify-center">
+        <Loader2 className="w-6 h-6 animate-spin text-[#9A4A12]" />
       </div>
     );
   }
 
   if (!user) {
     return (
-      <div className="min-h-screen bg-zinc-950 text-zinc-100 flex items-center justify-center p-4">
-        <div className="w-full max-w-sm rounded-2xl bg-zinc-900 border border-zinc-800 p-7 text-center space-y-5 shadow-2xl">
-          <div className="w-24 h-24 rounded-2xl bg-white p-2 mx-auto shadow-lg border border-zinc-700">
-            <img
-              src="/shepscw-logo.png"
-              alt="Shep's Custom Woodworks"
-              className="w-full h-full object-contain"
-            />
-          </div>
-          <div>
-            <h1 className="text-lg font-extrabold text-white">Shep&apos;s Custom Woodworks</h1>
-            <p className="text-xs text-zinc-400 mt-0.5">Brownfield, Maine • Private Shop Hub</p>
-          </div>
-          <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-[11px] text-zinc-400 flex items-center justify-center gap-2">
-            <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span>Private access restricted to owner Google account</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => void handleSignIn()}
-            className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-sm transition-colors shadow-lg shadow-amber-500/20 cursor-pointer"
-          >
-            Sign in with Google
-          </button>
-          {authError && (
-            <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg p-2.5">{authError}</p>
-          )}
-        </div>
-      </div>
+      <PublicStorefront
+        onOwnerSignIn={() => void handleSignIn()}
+        authError={authError}
+      />
     );
   }
 
-  const activeOrderCount = orders.filter((o) => o.status !== 'Completed').length;
+  if (previewPublicSite) {
+    return (
+      <PublicStorefront
+        previewPortfolio={businessData.portfolio}
+        previewEvents={businessData.events}
+        isOwnerPreview
+        onOwnerSignIn={() => {}}
+        onExitOwnerPreview={() => setPreviewPublicSite(false)}
+        onQuoteSubmittedLocal={(req) => setQuoteRequests((prev) => [req, ...prev])}
+      />
+    );
+  }
+
+  const activeOrderCount = orders.filter((o) => o.status !== 'Completed').length + quoteRequests.length;
 
   return (
     <div className="min-h-screen flex flex-col bg-zinc-950 text-zinc-100 pb-16 md:pb-0">
@@ -417,8 +456,17 @@ export default function App() {
           </button>
         </nav>
 
-        {/* Cloud Sync Status & Sign Out */}
+        {/* Cloud Sync Status, Public Preview & Sign Out */}
         <div className="flex items-center gap-1.5 text-[11px] shrink-0">
+          <button
+            type="button"
+            onClick={() => setPreviewPublicSite(true)}
+            className="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-300 hover:text-amber-300 flex items-center gap-1.5 cursor-pointer transition-colors"
+            title="Preview the public Shep's Custom Woodworks storefront"
+          >
+            <Globe className="w-3 h-3" />
+            <span className="hidden lg:inline">Public Site</span>
+          </button>
           <span
             title={syncError || 'Synced privately to Firebase Cloud Firestore'}
             className={`px-2 py-1 rounded-lg border flex items-center gap-1.5 ${
@@ -498,7 +546,7 @@ export default function App() {
                     : 'bg-amber-500/20 text-amber-300'
                 }`}
               >
-                16
+                17
               </span>
             </button>
           </div>
@@ -529,6 +577,9 @@ export default function App() {
           setOrders={setOrders}
           onEditOrderQuote={handleEditOrderQuote}
           onLogOrderAsSale={handleLogOrderAsSale}
+          quoteRequests={quoteRequests}
+          onConvertQuoteRequest={handleConvertQuoteRequest}
+          onDismissQuoteRequest={handleDismissQuoteRequest}
         />
       )}
 

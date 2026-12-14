@@ -17,7 +17,7 @@ import {
   deleteDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { EMPTY_BUSINESS_DATA, type BusinessData } from '../types/business';
+import { EMPTY_BUSINESS_DATA, type BusinessData, type PortfolioItem, type QuoteRequest } from '../types/business';
 import type { ShopOrder } from '../types/shop';
 
 export const ALLOWED_OWNER_EMAIL = 'djdshep@gmail.com';
@@ -216,6 +216,7 @@ export async function syncStateToFirestore(
 
   await Promise.all([
     syncCollection('events', basePrev.events, nextBusiness.events),
+    syncCollection('publicEvents', toPublicEvents(basePrev.events), toPublicEvents(nextBusiness.events)),
     syncCollection('sales', basePrev.sales, nextBusiness.sales),
     syncCollection('expenses', basePrev.expenses, nextBusiness.expenses),
     syncCollection('mileage', basePrev.mileage, nextBusiness.mileage),
@@ -223,4 +224,85 @@ export async function syncStateToFirestore(
     syncCollection('portfolio', basePrev.portfolio, nextBusiness.portfolio),
     syncCollection('orders', prevOrders ?? [], nextOrders),
   ]);
+}
+
+export interface PublicEventInfo {
+  id: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  location: string;
+  startTime: string;
+  endTime: string;
+  state: string;
+}
+
+function toPublicEvents(events: BusinessData['events']): PublicEventInfo[] {
+  return events
+    .filter((ev) => ev.name && !/custom\s*order/i.test(ev.name))
+    .map((ev) => ({
+      id: ev.id,
+      name: ev.name,
+      startDate: ev.startDate || '',
+      endDate: ev.endDate || ev.startDate || '',
+      location: ev.location || '',
+      startTime: ev.startTime || '',
+      endTime: ev.endTime || '',
+      state: ev.state || '',
+    }));
+}
+
+/**
+ * Public storefront: load read-only Portfolio gallery from Firestore.
+ * Falls back gracefully if Firestore rules haven't been deployed yet.
+ */
+export async function loadPublicPortfolio(): Promise<PortfolioItem[]> {
+  try {
+    const snap = await getDocs(collection(db, 'portfolio'));
+    return snap.docs.map((d) => d.data() as PortfolioItem);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Public storefront: load sanitized upcoming Craft Fairs & Markets (no booth fees).
+ */
+export async function loadPublicEvents(): Promise<PublicEventInfo[]> {
+  try {
+    const snap = await getDocs(collection(db, 'publicEvents'));
+    const list = snap.docs.map((d) => d.data() as PublicEventInfo);
+    list.sort((a, b) => (a.startDate || '').localeCompare(b.startDate || ''));
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Public storefront: submit a customer quote request into Firestore `quoteRequests`.
+ */
+export async function submitPublicQuoteRequest(req: QuoteRequest): Promise<void> {
+  await setDoc(doc(db, 'quoteRequests', req.id), cleanForFirestore(req));
+}
+
+/**
+ * Owner-only: load incoming customer quote requests from Firestore.
+ */
+export async function loadQuoteRequests(): Promise<QuoteRequest[]> {
+  try {
+    const snap = await getDocs(collection(db, 'quoteRequests'));
+    const list = snap.docs.map((d) => d.data() as QuoteRequest);
+    list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Owner-only: remove a quote request after converting to an order or dismissing.
+ */
+export async function deleteQuoteRequest(id: string): Promise<void> {
+  await deleteDoc(doc(db, 'quoteRequests', id));
 }

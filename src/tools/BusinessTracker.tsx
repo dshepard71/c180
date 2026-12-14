@@ -459,6 +459,7 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
   const [portPrice, setPortPrice] = useState('');
   const [portDesc, setPortDesc] = useState('');
   const [portPhoto, setPortPhoto] = useState<string | undefined>(undefined);
+  const [editingPortId, setEditingPortId] = useState<string | null>(null);
 
   const handleAddPortfolio = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1696,22 +1697,107 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                       }}
                     />
                   </label>
-                  <div className="p-3.5 space-y-1 flex-1 flex flex-col justify-between text-xs">
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="font-bold text-white text-sm">{p.itemName}</span>
-                        <span className="font-mono font-bold text-amber-400 shrink-0">From ${p.startingPrice}</span>
+                  <div className="p-3.5 space-y-2 flex-1 flex flex-col justify-between text-xs">
+                    {editingPortId === p.id ? (
+                      <div className="space-y-2">
+                        <div>
+                          <label className="block text-[10px] text-zinc-400 mb-0.5">Item Name</label>
+                          <input
+                            type="text"
+                            value={p.itemName}
+                            onChange={(e) =>
+                              setData((prev) => ({
+                                ...prev,
+                                portfolio: prev.portfolio.map((x) =>
+                                  x.id === p.id ? { ...x, itemName: e.target.value } : x
+                                ),
+                              }))
+                            }
+                            className="w-full rounded-lg bg-zinc-950 border border-zinc-700 px-2 py-1 text-white"
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[10px] text-zinc-400 mb-0.5">Category</label>
+                            <select
+                              value={p.category}
+                              onChange={(e) =>
+                                setData((prev) => ({
+                                  ...prev,
+                                  portfolio: prev.portfolio.map((x) =>
+                                    x.id === p.id ? { ...x, category: e.target.value } : x
+                                  ),
+                                }))
+                              }
+                              className="w-full rounded-lg bg-zinc-950 border border-zinc-700 px-2 py-1 text-zinc-200"
+                            >
+                              {['Custom Furniture', 'Custom Signs', 'Cutting Boards', 'Laser / Ornaments', 'Bowls', 'Other'].map((c) => (
+                                <option key={c} value={c}>{c}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-zinc-400 mb-0.5">Starting Price ($ • 0 = Hide)</label>
+                            <NumericInput
+                              min={0}
+                              decimals={0}
+                              value={p.startingPrice}
+                              onChange={(val) =>
+                                setData((prev) => ({
+                                  ...prev,
+                                  portfolio: prev.portfolio.map((x) =>
+                                    x.id === p.id ? { ...x, startingPrice: val } : x
+                                  ),
+                                }))
+                              }
+                              className="w-full rounded-lg bg-zinc-950 border border-zinc-700 px-2 py-1 font-mono text-amber-400"
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-zinc-400 mb-0.5">Description</label>
+                          <textarea
+                            rows={2}
+                            value={p.description}
+                            onChange={(e) =>
+                              setData((prev) => ({
+                                ...prev,
+                                portfolio: prev.portfolio.map((x) =>
+                                  x.id === p.id ? { ...x, description: e.target.value } : x
+                                ),
+                              }))
+                            }
+                            className="w-full rounded-lg bg-zinc-950 border border-zinc-700 px-2 py-1 text-zinc-200"
+                          />
+                        </div>
                       </div>
-                      <span className="inline-block text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 mt-1">
-                        {p.category}
-                      </span>
-                      {p.description && <p className="text-zinc-400 mt-1.5 text-[11px]">{p.description}</p>}
-                    </div>
-                    <div className="pt-2 flex justify-end">
+                    ) : (
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="font-bold text-white text-sm">{p.itemName}</span>
+                          <span className="font-mono font-bold text-amber-400 shrink-0">
+                            {p.startingPrice > 0 ? `From $${p.startingPrice}` : 'Quote Only'}
+                          </span>
+                        </div>
+                        <span className="inline-block text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 mt-1">
+                          {p.category}
+                        </span>
+                        {p.description && <p className="text-zinc-400 mt-1.5 text-[11px]">{p.description}</p>}
+                      </div>
+                    )}
+                    <div className="pt-2 flex items-center justify-between gap-2 border-t border-zinc-800/70">
+                      <button
+                        type="button"
+                        onClick={() => setEditingPortId(editingPortId === p.id ? null : p.id)}
+                        className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold text-[11px] cursor-pointer"
+                      >
+                        {editingPortId === p.id ? 'Done' : 'Edit'}
+                      </button>
                       <button
                         type="button"
                         onClick={() => setData((prev) => ({ ...prev, portfolio: prev.portfolio.filter((x) => x.id !== p.id) }))}
-                        className="text-zinc-500 hover:text-red-400"
+                        className="text-zinc-500 hover:text-red-400 cursor-pointer"
+                        title="Delete portfolio item"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

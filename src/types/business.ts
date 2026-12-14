@@ -80,6 +80,19 @@ export interface PortfolioItem {
   photoDataUrl?: string;
 }
 
+export interface QuoteRequest {
+  id: string;
+  createdAt: string; // ISO timestamp
+  customerName: string;
+  contact: string; // Email or phone
+  projectType: string;
+  dimensions: string;
+  details: string;
+  deliveryPreference: string;
+  referenceItem?: string;
+  photoDataUrl?: string;
+}
+
 export interface QuickSalePreset {
   id: string;
   label: string;
