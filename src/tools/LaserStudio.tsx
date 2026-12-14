@@ -113,11 +113,13 @@ const DEFAULT_SETTINGS: LaserSettings = {
   cutOffsetIn: 0.2,
   cutOuterOnly: true,
   ornamentTab: false,
+  ornamentTabXPct: 50,
+  ornamentTabOuterIn: 0.3125,
   cornerRadiusIn: 0.35,
   archRiseIn: 2.5,
   insetBorderIn: 0,
   holeMode: 'none',
-  holeDiameterIn: 0.1875,
+  holeDiameterIn: 0.125,
   widthIn: 12,
   heightIn: 6,
   lockAspect: true,
@@ -3265,6 +3267,85 @@ export default function LaserStudio() {
                   />
                   Fuse Ornament / Keychain Hanging Tab
                 </label>
+              </div>
+            )}
+
+            {(settings.cutMode === 'contour' || settings.cutMode === 'custom-cutout') && settings.ornamentTab && (
+              <div className="p-2.5 rounded-lg bg-zinc-900/90 border border-red-500/25 space-y-2.5 text-xs">
+                <div>
+                  <div className="flex justify-between text-[11px] mb-1">
+                    <span className="text-zinc-300 font-medium">Hanger Position (Left ↔ Right)</span>
+                    <button
+                      type="button"
+                      onClick={() => updateSetting('ornamentTabXPct', 50)}
+                      className="font-mono text-amber-300 hover:underline cursor-pointer"
+                      title="Reset to balanced center (50%)"
+                    >
+                      {Math.round(settings.ornamentTabXPct ?? 50)}%
+                    </button>
+                  </div>
+                  <input
+                    type="range"
+                    min={5}
+                    max={95}
+                    step={1}
+                    value={settings.ornamentTabXPct ?? 50}
+                    onChange={(e) => updateSetting('ornamentTabXPct', Number(e.target.value))}
+                    className="w-full"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="text-[10px] text-zinc-400 mb-1">Outer Loop Size</div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          [0.25, '1/4"'],
+                          [0.3125, '5/16"'],
+                          [0.375, '3/8"'],
+                        ] as [number, string][]
+                      ).map(([val, lbl]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => updateSetting('ornamentTabOuterIn', val)}
+                          className={`py-1 rounded border text-[10px] font-semibold cursor-pointer transition-colors ${
+                            Math.abs((settings.ornamentTabOuterIn ?? 0.3125) - val) < 0.01
+                              ? 'bg-red-500/20 border-red-500/60 text-red-200'
+                              : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-zinc-400 mb-1">Hole Size</div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          [0.125, '1/8"'],
+                          [0.15625, '5/32"'],
+                          [0.1875, '3/16"'],
+                        ] as [number, string][]
+                      ).map(([val, lbl]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => updateSetting('holeDiameterIn', val)}
+                          className={`py-1 rounded border text-[10px] font-semibold cursor-pointer transition-colors ${
+                            Math.abs(settings.holeDiameterIn - val) < 0.01
+                              ? 'bg-red-500/20 border-red-500/60 text-red-200'
+                              : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 

@@ -51,6 +51,8 @@ export interface LaserSettings {
   cutOffsetIn: number; // inches (0 - 1.5)
   cutOuterOnly: boolean; // fill interior holes in contour cut
   ornamentTab: boolean; // fuses a hanging tab onto top of Auto Contour cutline
+  ornamentTabXPct?: number; // 0 to 100 (horizontal position of hanging tab along subject width, default 50 = balanced center)
+  ornamentTabOuterIn?: number; // outer diameter of hanging loop in inches (default 0.3125 = 5/16")
   cornerRadiusIn: number; // for rounded-rect plaque & notched-plaque notch size
   archRiseIn?: number; // customizable arch rise height (inches) for Arch Sign
   insetBorderIn?: number; // 0 = off; >0 draws an engraved inset frame line inside sign blanks
@@ -1127,6 +1129,121 @@ function applyArtboardMasksAndEraser(
 }
 
 /**
+ * Stamp a solidly fused circular hanging loop + neck bridge onto the top contour of `dilatedMask`
+ * at horizontal position `xPct` (0..100 of subject width). Guarantees the tab always welds solidly
+ * into the silhouette — even on multi-person photos, sloped edges, or 0" cutout offset.
+ */
+function stampFusedOrnamentTab(
+  dilatedMask: Uint8Array,
+  dw: number,
+  dh: number,
+  pxPerInch: number,
+  holeDiameterIn: number,
+  outerDiameterIn: number,
+  xPct: number
+): { tabCx: number; tabCy: number; holeRadiusPt: number } | null {
+  const holeRIn = Math.max(0.03, (holeDiameterIn || 0.125) * 0.5);
+  const outerRIn = Math.max(holeRIn + 0.045, (outerDiameterIn || 0.3125) * 0.5);
+  const tabOuterR = Math.max(4, outerRIn * pxPerInch);
+
+  let minX = dw;
+  let maxX = -1;
+  for (let y = 0; y < dh; y++) {
+    const rowOff = y * dw;
+    for (let x = 0; x < dw; x++) {
+      if (dilatedMask[rowOff + x]) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+      }
+    }
+  }
+  if (maxX < minX) return null;
+
+  const clampedPct = Math.max(0, Math.min(100, xPct));
+  let tabCx = minX + (maxX - minX) * (clampedPct / 100);
+
+  const findTopYInBand = (cx: number, halfBand: number): number => {
+    const xStart = Math.max(0, Math.floor(cx - halfBand));
+    const xEnd = Math.min(dw - 1, Math.ceil(cx + halfBand));
+    for (let y = 0; y < dh; y++) {
+      const rowOff = y * dw;
+      for (let x = xStart; x <= xEnd; x++) {
+        if (dilatedMask[rowOff + x]) return y;
+      }
+    }
+    return dh;
+  };
+
+  let surfaceY = findTopYInBand(tabCx, Math.max(2, tabOuterR * 0.45));
+  if (surfaceY >= dh) {
+    // If chosen X falls in an empty gap between disconnected pieces, snap to nearest solid column
+    let bestX = Math.round(tabCx);
+    let bestY = dh;
+    const maxSpan = Math.max(Math.round(tabCx - minX), Math.round(maxX - tabCx));
+    for (let d = 1; d <= maxSpan; d++) {
+      const lx = Math.round(tabCx) - d;
+      if (lx >= minX) {
+        const ly = findTopYInBand(lx, 2);
+        if (ly < dh) {
+          bestX = lx;
+          bestY = ly;
+          break;
+        }
+      }
+      const rx = Math.round(tabCx) + d;
+      if (rx <= maxX) {
+        const ry = findTopYInBand(rx, 2);
+        if (ry < dh) {
+          bestX = rx;
+          bestY = ry;
+          break;
+        }
+      }
+    }
+    if (bestY >= dh) return null;
+    tabCx = bestX;
+    surfaceY = bestY;
+  }
+
+  // Position loop so its lower ~45% seats into the contour, plus a solid neck weld down to surfaceY
+  const tabCy = Math.max(tabOuterR + 2, surfaceY - tabOuterR * 0.45);
+  const rSq = tabOuterR * tabOuterR;
+  const y0 = Math.max(1, Math.floor(tabCy - tabOuterR));
+  const y1 = Math.min(dh - 2, Math.ceil(tabCy + tabOuterR));
+  const x0 = Math.max(1, Math.floor(tabCx - tabOuterR));
+  const x1 = Math.min(dw - 2, Math.ceil(tabCx + tabOuterR));
+  for (let y = y0; y <= y1; y++) {
+    const dy = y - tabCy;
+    const rowOff = y * dw;
+    for (let x = x0; x <= x1; x++) {
+      const dx = x - tabCx;
+      if (dx * dx + dy * dy <= rSq) {
+        dilatedMask[rowOff + x] = 1;
+      }
+    }
+  }
+
+  // Solid neck bridge from loop center down into the contour surface so sloped/narrow tops never detach
+  const neckHalfW = Math.max(2, tabOuterR * 0.65);
+  const neckYStart = Math.max(1, Math.floor(tabCy));
+  const neckYEnd = Math.min(dh - 2, Math.ceil(surfaceY + tabOuterR * 0.65));
+  const neckX0 = Math.max(1, Math.floor(tabCx - neckHalfW));
+  const neckX1 = Math.min(dw - 2, Math.ceil(tabCx + neckHalfW));
+  for (let y = neckYStart; y <= neckYEnd; y++) {
+    const rowOff = y * dw;
+    for (let x = neckX0; x <= neckX1; x++) {
+      dilatedMask[rowOff + x] = 1;
+    }
+  }
+
+  return {
+    tabCx,
+    tabCy,
+    holeRadiusPt: holeRIn * PT_PER_INCH,
+  };
+}
+
+/**
  * Main pipeline: processes an image into both a high-visibility Preview SVG and
  * a true-to-scale Adobe Illustrator / GCC C180 Laser SVG.
  */
@@ -1383,8 +1500,12 @@ export function processImageForLaser(
       contourSourceMask = despeckleMask(cleanedAlpha, w, h, Math.max(40, settings.despeckle * 4));
     }
     // Dilate binary mask in padded space (0 = exact outline with no expansion)
-    const offsetPx = Math.max(0, Math.round((Math.max(0, settings.cutOffsetIn) * PT_PER_INCH) / fitScale));
-    const pad = offsetPx + 4;
+    const pxPerInchContour = PT_PER_INCH / fitScale;
+    const offsetPx = Math.max(0, Math.round(Math.max(0, settings.cutOffsetIn) * pxPerInchContour));
+    const tabPadPx = settings.ornamentTab
+      ? Math.ceil(((settings.ornamentTabOuterIn ?? 0.3125) * 0.5) * pxPerInchContour * 2.4) + 8
+      : 4;
+    const pad = Math.max(offsetPx + 4, tabPadPx);
     const dw = w + pad * 2;
     const dh = h + pad * 2;
     const dilatedInput = new Uint8Array(dw * dh);
@@ -1410,56 +1531,23 @@ export function processImageForLaser(
       dilatedMask = fillInteriorHoles(dilatedMask, dw, dh);
     }
 
-    // Optional Ornament / Keychain Hanging Tab fused seamlessly onto top-center of Auto Contour!
+    // Optional Ornament / Keychain Hanging Tab fused seamlessly onto top contour!
     let tabHolePt: { cx: number; cy: number; r: number } | null = null;
     if (settings.ornamentTab) {
-      // Find topmost foreground pixel in dilatedMask
-      let topY = dh;
-      let sumX = 0;
-      let countX = 0;
-      for (let y = 0; y < dh && topY === dh; y++) {
-        for (let x = 0; x < dw; x++) {
-          if (dilatedMask[y * dw + x]) {
-            topY = y;
-            break;
-          }
-        }
-      }
-      if (topY < dh) {
-        // Average X across the top 8 rows so the tab centers nicely over the top peak
-        const bandEnd = Math.min(dh, topY + 8);
-        for (let y = topY; y < bandEnd; y++) {
-          for (let x = 0; x < dw; x++) {
-            if (dilatedMask[y * dw + x]) {
-              sumX += x;
-              countX++;
-            }
-          }
-        }
-        const tabCx = countX > 0 ? sumX / countX : dw * 0.5;
-        const holeRadiusPx = Math.max(3, ((settings.holeDiameterIn * PT_PER_INCH) / fitScale) * 0.5);
-        const tabOuterR = holeRadiusPx + Math.max(6, (0.12 * PT_PER_INCH) / fitScale);
-        const tabCy = Math.max(tabOuterR + 2, topY - tabOuterR * 0.35);
-
-        // Stamp solid circle into dilatedMask so the contour seamlessly fuses around the tab
-        const rSq = tabOuterR * tabOuterR;
-        const y0 = Math.max(1, Math.floor(tabCy - tabOuterR));
-        const y1 = Math.min(dh - 2, Math.ceil(tabCy + tabOuterR));
-        const x0 = Math.max(1, Math.floor(tabCx - tabOuterR));
-        const x1 = Math.min(dw - 2, Math.ceil(tabCx + tabOuterR));
-        for (let y = y0; y <= y1; y++) {
-          for (let x = x0; x <= x1; x++) {
-            const dx = x - tabCx;
-            const dy = y - tabCy;
-            if (dx * dx + dy * dy <= rSq) {
-              dilatedMask[y * dw + x] = 1;
-            }
-          }
-        }
+      const stamped = stampFusedOrnamentTab(
+        dilatedMask,
+        dw,
+        dh,
+        pxPerInchContour,
+        settings.holeDiameterIn || 0.125,
+        settings.ornamentTabOuterIn ?? 0.3125,
+        settings.ornamentTabXPct ?? 50
+      );
+      if (stamped) {
         tabHolePt = {
-          cx: (tabCx - pad) * fitScale + offsetX,
-          cy: (tabCy - pad) * fitScale + offsetY,
-          r: (settings.holeDiameterIn * PT_PER_INCH) * 0.5,
+          cx: (stamped.tabCx - pad) * fitScale + offsetX,
+          cy: (stamped.tabCy - pad) * fitScale + offsetY,
+          r: stamped.holeRadiusPt,
         };
       }
     }
@@ -1516,8 +1604,12 @@ export function processImageForLaser(
     pCtx.fill();
 
     const pData = pCtx.getImageData(0, 0, gw, gh).data;
-    const offsetPx = Math.max(0, Math.round(Math.max(0, settings.cutOffsetIn) * PT_PER_INCH * gridScale));
-    const pad = offsetPx + 24;
+    const pxPerInchCutout = PT_PER_INCH * gridScale;
+    const offsetPx = Math.max(0, Math.round(Math.max(0, settings.cutOffsetIn) * pxPerInchCutout));
+    const tabPadPx = settings.ornamentTab
+      ? Math.ceil(((settings.ornamentTabOuterIn ?? 0.3125) * 0.5) * pxPerInchCutout * 2.4) + 12
+      : 24;
+    const pad = Math.max(offsetPx + 24, tabPadPx);
     const dw = gw + pad * 2;
     const dh = gh + pad * 2;
     const dilatedInput = new Uint8Array(dw * dh);
@@ -1542,53 +1634,23 @@ export function processImageForLaser(
     }
     dilatedMask = fillInteriorHoles(dilatedMask, dw, dh);
 
-    // Optional fused hanging bail at top peak of the cutout silhouette
+    // Optional fused hanging bail solidly welded onto the top contour of the cutout silhouette
     let tabHolePt: { cx: number; cy: number; r: number } | null = null;
     if (settings.ornamentTab) {
-      let topY = dh;
-      let sumX = 0;
-      let countX = 0;
-      for (let y = 0; y < dh && topY === dh; y++) {
-        for (let x = 0; x < dw; x++) {
-          if (dilatedMask[y * dw + x]) {
-            topY = y;
-            break;
-          }
-        }
-      }
-      if (topY < dh) {
-        const bandEnd = Math.min(dh, topY + 10);
-        for (let y = topY; y < bandEnd; y++) {
-          for (let x = 0; x < dw; x++) {
-            if (dilatedMask[y * dw + x]) {
-              sumX += x;
-              countX++;
-            }
-          }
-        }
-        const tabCx = countX > 0 ? sumX / countX : dw * 0.5;
-        const holeRadiusPx = Math.max(3, (settings.holeDiameterIn * PT_PER_INCH * gridScale) * 0.5);
-        const tabOuterR = holeRadiusPx + Math.max(5, 0.11 * PT_PER_INCH * gridScale);
-        const tabCy = Math.max(tabOuterR + 2, topY - tabOuterR * 0.35);
-
-        const rSq = tabOuterR * tabOuterR;
-        const y0 = Math.max(1, Math.floor(tabCy - tabOuterR));
-        const y1 = Math.min(dh - 2, Math.ceil(tabCy + tabOuterR));
-        const x0 = Math.max(1, Math.floor(tabCx - tabOuterR));
-        const x1 = Math.min(dw - 2, Math.ceil(tabCx + tabOuterR));
-        for (let y = y0; y <= y1; y++) {
-          for (let x = x0; x <= x1; x++) {
-            const dx = x - tabCx;
-            const dy = y - tabCy;
-            if (dx * dx + dy * dy <= rSq) {
-              dilatedMask[y * dw + x] = 1;
-            }
-          }
-        }
+      const stamped = stampFusedOrnamentTab(
+        dilatedMask,
+        dw,
+        dh,
+        pxPerInchCutout,
+        settings.holeDiameterIn || 0.125,
+        settings.ornamentTabOuterIn ?? 0.3125,
+        settings.ornamentTabXPct ?? 50
+      );
+      if (stamped) {
         tabHolePt = {
-          cx: (tabCx - pad) / gridScale,
-          cy: (tabCy - pad) / gridScale,
-          r: (settings.holeDiameterIn * PT_PER_INCH) * 0.5,
+          cx: (stamped.tabCx - pad) / gridScale,
+          cy: (stamped.tabCy - pad) / gridScale,
+          r: stamped.holeRadiusPt,
         };
       }
     }
