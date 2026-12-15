@@ -62,7 +62,8 @@ const DELIVERY_OPTIONS = [
  * Optional Google Apps Script Web App URL for instant email alerts to shepscw@gmail.com.
  * Paste your deployed Apps Script `/exec` URL here to enable hybrid Firestore + Email notifications!
  */
-const APPS_SCRIPT_QUOTE_WEBHOOK_URL = '';
+const APPS_SCRIPT_QUOTE_WEBHOOK_URL =
+  'https://script.google.com/macros/s/AKfycbzcToNu3jTa9QL_KEQ3A20I2dNZuyA-2fE5KVReVpTaFPLcMSD62oV9rCiv9Zc4poilWw/exec';
 
 export default function PublicStorefront({
   previewPortfolio,
