@@ -297,6 +297,8 @@ export default function QuoteCalculator({
     setDirectSendStatus(null);
     const subject = `Estimate from Shep's Custom Woodworks — ${projectTitle || 'Custom Project'}`;
     const body = buildCustomerQuoteText();
+    const today = new Date();
+    const validUntil = new Date(today.getTime() + 30 * 86400000).toLocaleDateString();
     try {
       await fetch(APPS_SCRIPT_EMAIL_URL, {
         method: 'POST',
@@ -307,10 +309,27 @@ export default function QuoteCalculator({
           to: targetEmail,
           subject,
           body,
+          quote: {
+            date: today.toLocaleDateString(),
+            validUntil,
+            customerName: customerName.trim(),
+            projectTitle: projectTitle || 'Custom Woodwork',
+            projectQty,
+            dimensions: dimensionsText.trim(),
+            primaryWood,
+            notes: quoteNotes.trim(),
+            unitPrice: unitPriceRounded,
+            preDiscountTotal,
+            discountAmount,
+            grandTotal,
+            depositPct,
+            depositAmount,
+            balanceDue: grandTotal - depositAmount,
+          },
         }),
       });
-      setDirectSendStatus(`Sent to ${targetEmail}!`);
-      window.setTimeout(() => setDirectSendStatus(null), 4000);
+      setDirectSendStatus(`Branded HTML + PDF estimate sent to ${targetEmail}!`);
+      window.setTimeout(() => setDirectSendStatus(null), 5000);
     } catch {
       setDirectSendStatus('Could not send — try Gmail Draft.');
     } finally {
