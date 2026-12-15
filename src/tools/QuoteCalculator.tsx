@@ -117,45 +117,32 @@ export default function QuoteCalculator({
     setCategory('Furniture Build');
     setDimensionsText('');
     setQuoteNotes('');
-    setLumberLines([
-      {
-        id: `l-${Date.now()}`,
-        label: 'Main Part',
-        materialId: prices.find((p) => p.unit === 'bf')?.id || 'red-oak',
-        thicknessOption: '3/4',
-        widthStr: '12',
-        lengthStr: '24',
-        qty: 1,
-      },
-    ]);
+    setCustomerEmail('');
+    setLumberLines([]);
     setExtraLines([]);
-    setShopHours(2);
+    setShopHours(1);
+    setHourlyRate(35);
     setDiscountValue(0);
     setProjectQty(1);
   };
 
   // Project Info
   const [customerName, setCustomerName] = useState('');
-  const [projectTitle, setProjectTitle] = useState('Custom Farmhouse Dining Table');
-  const [category, setCategory] = useState<OrderCategory>('Furniture Build');
-  const [dimensionsText, setDimensionsText] = useState('72" L × 36" W × 30" H');
+  const [projectTitle, setProjectTitle] = useState('');
+  const [category, setCategory] = useState<OrderCategory>('Carved Sign');
+  const [dimensionsText, setDimensionsText] = useState('');
   const [quoteNotes, setQuoteNotes] = useState('');
 
-  // Lumber Parts (just enter piece sizes — Board Feet calculated automatically!)
-  const [lumberLines, setLumberLines] = useState<QuoteLumberLine[]>([
-    { id: 'l1', label: 'Nightstand Sides / Legs', materialId: 'red-oak', thicknessOption: '3/4', widthStr: '14', lengthStr: '30', qty: 2 },
-    { id: 'l2', label: 'Top Panel', materialId: 'red-oak', thicknessOption: '3/4', widthStr: '16', lengthStr: '20', qty: 1 },
-  ]);
+  // Lumber Parts (starts blank — click + Add Part as needed)
+  const [lumberLines, setLumberLines] = useState<QuoteLumberLine[]>([]);
 
   // Sheet goods / Laser blanks / Hardware / Finish
-  const [extraLines, setExtraLines] = useState<QuoteExtraLine[]>([
-    { id: 'e1', label: 'Finish, Glue & Sandpaper', materialId: 'custom', qty: 1, customUnitCost: 45 },
-  ]);
+  const [extraLines, setExtraLines] = useState<QuoteExtraLine[]>([]);
 
   // Shop rates & factors
   const [wastePct, setWastePct] = useState<number>(20);
-  const [shopHours, setShopHours] = useState<number>(10);
-  const [hourlyRate, setHourlyRate] = useState<number>(55);
+  const [shopHours, setShopHours] = useState<number>(1);
+  const [hourlyRate, setHourlyRate] = useState<number>(35);
   const [profitMarginPct, setProfitMarginPct] = useState<number>(15);
   const [discountType, setDiscountType] = useState<'pct' | 'flat'>('pct');
   const [discountValue, setDiscountValue] = useState<number>(0);
@@ -185,6 +172,12 @@ export default function QuoteCalculator({
       setProjectQty(snap.projectQty ?? 1);
       setQuoteNotes(snap.notes ?? editingOrder.notes ?? '');
     } else {
+      setLumberLines([]);
+      setExtraLines([]);
+      setShopHours(1);
+      setHourlyRate(35);
+      setDiscountValue(0);
+      setProjectQty(1);
       setQuoteNotes(editingOrder.notes ?? '');
     }
   }, [editingOrder]);
