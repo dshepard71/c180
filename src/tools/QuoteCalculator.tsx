@@ -166,6 +166,8 @@ export default function QuoteCalculator({
   useEffect(() => {
     if (!editingOrder) return;
     setCustomerName(editingOrder.customerName === 'New Customer' ? '' : editingOrder.customerName);
+    const emailMatch = (editingOrder.contact || '').match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+    setCustomerEmail(emailMatch ? emailMatch[0] : '');
     setProjectTitle(editingOrder.title);
     setCategory(editingOrder.category);
     setDimensionsText(editingOrder.dimensions);
@@ -187,7 +189,10 @@ export default function QuoteCalculator({
     }
   }, [editingOrder]);
 
+  const [customerEmail, setCustomerEmail] = useState<string>('');
   const [copiedQuote, setCopiedQuote] = useState(false);
+  const [sendingDirect, setSendingDirect] = useState(false);
+  const [directSendStatus, setDirectSendStatus] = useState<string | null>(null);
   const [sentToOrders, setSentToOrders] = useState(false);
 
   const hardwoods = prices.filter((p) => p.unit === 'bf');
@@ -268,10 +273,49 @@ export default function QuoteCalculator({
     window.setTimeout(() => setCopiedQuote(false), 2200);
   };
 
-  const handleEmailQuote = () => {
+  const APPS_SCRIPT_EMAIL_URL =
+    'https://script.google.com/macros/s/AKfycbzcToNu3jTa9QL_KEQ3A20I2dNZuyA-2fE5KVReVpTaFPLcMSD62oV9rCiv9Zc4poilWw/exec';
+
+  const handleEmailQuoteGmail = () => {
     const subject = encodeURIComponent(`Estimate from Shep's Custom Woodworks — ${projectTitle || 'Custom Project'}`);
     const body = encodeURIComponent(buildCustomerQuoteText());
-    window.location.href = `mailto:?subject=${subject}&body=${body}`;
+    const to = encodeURIComponent(customerEmail.trim());
+    window.open(
+      `https://mail.google.com/mail/?view=cm&fs=1&to=${to}&su=${subject}&body=${body}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
+  };
+
+  const handleSendDirectEmail = async () => {
+    const targetEmail = (
+      window.prompt('Customer email address to send this quote to:', customerEmail.trim()) || ''
+    ).trim();
+    if (!targetEmail || !targetEmail.includes('@')) return;
+    setCustomerEmail(targetEmail);
+    setSendingDirect(true);
+    setDirectSendStatus(null);
+    const subject = `Estimate from Shep's Custom Woodworks — ${projectTitle || 'Custom Project'}`;
+    const body = buildCustomerQuoteText();
+    try {
+      await fetch(APPS_SCRIPT_EMAIL_URL, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'sendQuote',
+          to: targetEmail,
+          subject,
+          body,
+        }),
+      });
+      setDirectSendStatus(`Sent to ${targetEmail}!`);
+      window.setTimeout(() => setDirectSendStatus(null), 4000);
+    } catch {
+      setDirectSendStatus('Could not send — try Gmail Draft.');
+    } finally {
+      setSendingDirect(false);
+    }
   };
 
   const handlePrintPdfQuote = () => {
@@ -1007,24 +1051,38 @@ export default function QuoteCalculator({
                   <Printer className="w-4 h-4" />
                   Print / Save PDF Quote (w/ Logo)
                 </button>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
-                    onClick={handleEmailQuote}
-                    className="py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                    onClick={handleEmailQuoteGmail}
+                    className="py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                    title="Open pre-filled quote draft in Gmail (great for attaching the PDF)"
                   >
                     <Mail className="w-3.5 h-3.5 text-sky-400" />
-                    Email Quote
+                    Gmail Draft
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSendDirectEmail()}
+                    disabled={sendingDirect}
+                    className="py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                    title="Send this quote directly to the customer via Google Apps Script"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {sendingDirect ? 'Sending...' : 'Send Direct'}
                   </button>
                   <button
                     type="button"
                     onClick={handleCopyQuote}
-                    className="py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                    className="py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer"
                   >
                     {copiedQuote ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-amber-400" />}
-                    {copiedQuote ? 'Copied!' : 'Copy Text'}
+                    {copiedQuote ? 'Copied!' : 'Copy'}
                   </button>
                 </div>
+                {directSendStatus && (
+                  <p className="text-[11px] text-center text-emerald-300 font-medium">{directSendStatus}</p>
+                )}
                 <button
                   type="button"
                   onClick={handleSendToOrderTracker}
