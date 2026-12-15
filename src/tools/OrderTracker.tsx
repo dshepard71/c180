@@ -61,7 +61,7 @@ interface OrderTrackerProps {
   onEditOrderQuote: (order: ShopOrder) => void;
   onLogOrderAsSale?: (order: ShopOrder, state: 'ME' | 'NH', paymentMethod: string) => void;
   quoteRequests?: QuoteRequest[];
-  onConvertQuoteRequest?: (req: QuoteRequest) => void;
+  onConvertQuoteRequest?: (req: QuoteRequest, openInQuoteCalculator?: boolean) => void;
   onDismissQuoteRequest?: (id: string) => void;
 }
 
@@ -394,15 +394,26 @@ export default function OrderTracker({
                           </div>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                         {onConvertQuoteRequest && (
-                          <button
-                            type="button"
-                            onClick={() => onConvertQuoteRequest(req)}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 font-semibold cursor-pointer"
-                          >
-                            + Convert to Order
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onConvertQuoteRequest(req, true)}
+                              className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold flex items-center gap-1 cursor-pointer"
+                              title="Create an Inquiry order and open it directly in the Quote Calculator"
+                            >
+                              <Calculator className="w-3.5 h-3.5" />
+                              Create Quote
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onConvertQuoteRequest(req, false)}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 font-semibold cursor-pointer"
+                            >
+                              + Order Only
+                            </button>
+                          </>
                         )}
                         {onDismissQuoteRequest && (
                           <button

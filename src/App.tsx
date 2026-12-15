@@ -265,7 +265,7 @@ export default function App() {
     setActiveTool(tool);
   };
 
-  const handleConvertQuoteRequest = async (req: QuoteRequest) => {
+  const handleConvertQuoteRequest = async (req: QuoteRequest, openInQuoteCalculator = false) => {
     const newOrder: ShopOrder = {
       id: `ord-${Date.now()}`,
       customerName: req.customerName,
@@ -290,6 +290,10 @@ export default function App() {
     };
     setOrders((prev) => [newOrder, ...prev]);
     setQuoteRequests((prev) => prev.filter((q) => q.id !== req.id));
+    if (openInQuoteCalculator) {
+      setEditingOrderForQuote(newOrder);
+      setActiveTool('quote');
+    }
     try {
       await deleteQuoteRequest(req.id);
     } catch {
