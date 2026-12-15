@@ -58,6 +58,12 @@ const DELIVERY_OPTIONS = [
   'Shipping',
 ];
 
+/**
+ * Optional Google Apps Script Web App URL for instant email alerts to shepscw@gmail.com.
+ * Paste your deployed Apps Script `/exec` URL here to enable hybrid Firestore + Email notifications!
+ */
+const APPS_SCRIPT_QUOTE_WEBHOOK_URL = '';
+
 export default function PublicStorefront({
   previewPortfolio,
   previewEvents,
@@ -84,6 +90,7 @@ export default function PublicStorefront({
   );
   const [loadingPortfolio, setLoadingPortfolio] = useState<boolean>(!previewPortfolio);
   const [activeCategory, setActiveCategory] = useState<string>('All');
+  const [onlyAvailable, setOnlyAvailable] = useState<boolean>(false);
   const [lightboxItem, setLightboxItem] = useState<PortfolioItem | null>(null);
 
   // Quote Request Form State
@@ -162,10 +169,18 @@ export default function PublicStorefront({
     return ['All', ...Array.from(set).sort()];
   }, [portfolio]);
 
+  const hasAvailableItems = useMemo(
+    () => portfolio.some((p) => p.availability === 'available'),
+    [portfolio]
+  );
+
   const filteredPortfolio = useMemo(() => {
-    if (activeCategory === 'All') return portfolio;
-    return portfolio.filter((p) => p.category === activeCategory);
-  }, [portfolio, activeCategory]);
+    return portfolio.filter((p) => {
+      if (onlyAvailable && p.availability !== 'available') return false;
+      if (activeCategory !== 'All' && p.category !== activeCategory) return false;
+      return true;
+    });
+  }, [portfolio, activeCategory, onlyAvailable]);
 
   const handleRequestSimilar = (item: PortfolioItem) => {
     setReferenceItem(item.itemName);
@@ -201,6 +216,26 @@ export default function PublicStorefront({
     };
     try {
       await submitPublicQuoteRequest(req);
+      // Optional hybrid email alert via Google Apps Script Web App (non-blocking)
+      if (APPS_SCRIPT_QUOTE_WEBHOOK_URL) {
+        fetch(APPS_SCRIPT_QUOTE_WEBHOOK_URL, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            customerName: req.customerName,
+            contact: req.contact,
+            projectType: req.projectType,
+            dimensions: req.dimensions,
+            deliveryPreference: req.deliveryPreference,
+            referenceItem: req.referenceItem || '',
+            details: req.details,
+            hasPhoto: Boolean(req.photoDataUrl),
+          }),
+        }).catch(() => {
+          // Firestore already saved the request; ignore webhook network errors
+        });
+      }
       onQuoteSubmittedLocal?.(req);
       setSubmitted(true);
       setCustomerName('');
@@ -381,8 +416,21 @@ export default function PublicStorefront({
             </p>
           </div>
 
-          {categories.length > 1 && (
-            <div className="flex flex-wrap gap-1.5">
+          {(categories.length > 1 || hasAvailableItems) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {hasAvailableItems && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyAvailable((v) => !v)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors cursor-pointer ${
+                    onlyAvailable
+                      ? 'bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                  }`}
+                >
+                  Available Now
+                </button>
+              )}
               {categories.map((cat) => (
                 <button
                   key={cat}
@@ -443,12 +491,26 @@ export default function PublicStorefront({
                 <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#F3E8D6] text-[#8A4212]">
-                        {item.category || 'Custom'}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#F3E8D6] text-[#8A4212]">
+                          {item.category || 'Custom'}
+                        </span>
+                        {item.availability === 'available' && (
+                          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                            Available Now
+                          </span>
+                        )}
+                        {item.availability === 'sold' && (
+                          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#EFE6D6] text-[#8A7562]">
+                            Sold
+                          </span>
+                        )}
+                      </div>
                       {item.startingPrice > 0 && (
-                        <span className="text-xs font-bold text-[#2B1E16] font-mono">
-                          From ${item.startingPrice.toFixed(0)}
+                        <span className="text-xs font-bold text-[#2B1E16] font-mono shrink-0">
+                          {item.availability === 'available'
+                            ? `$${item.startingPrice.toFixed(0)}`
+                            : `From $${item.startingPrice.toFixed(0)}`}
                         </span>
                       )}
                     </div>
@@ -461,9 +523,13 @@ export default function PublicStorefront({
                   <button
                     type="button"
                     onClick={() => handleRequestSimilar(item)}
-                    className="w-full py-2 rounded-xl bg-[#F5EBDC] hover:bg-[#9A4A12] text-[#7A380D] hover:text-white font-bold text-xs transition-colors cursor-pointer"
+                    className={`w-full py-2 rounded-xl font-bold text-xs transition-colors cursor-pointer ${
+                      item.availability === 'available'
+                        ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                        : 'bg-[#F5EBDC] hover:bg-[#9A4A12] text-[#7A380D] hover:text-white'
+                    }`}
                   >
-                    Request Something Similar
+                    {item.availability === 'available' ? 'Inquire / Claim This Piece' : 'Request Something Similar'}
                   </button>
                 </div>
               </article>

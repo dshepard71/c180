@@ -22,6 +22,7 @@ import type {
   SavedVenue,
   ShopEvent,
   UsState,
+  PortfolioAvailability,
 } from '../types/business';
 import { importSheetCsv, type SheetImportKind } from '../lib/csvImporter';
 import {
@@ -458,6 +459,7 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
   const [portCat, setPortCat] = useState('Custom Furniture');
   const [portPrice, setPortPrice] = useState('');
   const [portDesc, setPortDesc] = useState('');
+  const [portAvail, setPortAvail] = useState<PortfolioAvailability>('made-to-order');
   const [portPhoto, setPortPhoto] = useState<string | undefined>(undefined);
   const [editingPortId, setEditingPortId] = useState<string | null>(null);
   const [portDropActive, setPortDropActive] = useState<boolean>(false);
@@ -575,6 +577,7 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
           category: portCat,
           startingPrice: parseFloat(portPrice) || 0,
           description: portDesc.trim(),
+          availability: portAvail,
           photoDataUrl: portPhoto,
         },
         ...prev.portfolio,
@@ -1749,11 +1752,23 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                 <label className="block text-[10px] text-zinc-400 mb-1">Starting Price $</label>
                 <input type="number" value={portPrice} onChange={(e) => setPortPrice(e.target.value)} placeholder="350" className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5 font-mono" />
               </div>
-              <div className="sm:col-span-3">
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-zinc-400 mb-1">Availability</label>
+                <select
+                  value={portAvail}
+                  onChange={(e) => setPortAvail(e.target.value as PortfolioAvailability)}
+                  className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5"
+                >
+                  <option value="made-to-order">Made to Order</option>
+                  <option value="available">Available Now</option>
+                  <option value="sold">Sold</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
                 <label className="block text-[10px] text-zinc-400 mb-1">Description</label>
                 <input type="text" value={portDesc} onChange={(e) => setPortDesc(e.target.value)} placeholder="Maple and Walnut..." className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5" />
               </div>
-              <div className="sm:col-span-2 flex gap-1.5">
+              <div className="sm:col-span-1 flex gap-1.5">
                 <label className="p-2 rounded-lg bg-zinc-950 border border-zinc-800 cursor-pointer flex items-center justify-center" title="Attach Portfolio Photo">
                   <Camera className={`w-4 h-4 ${portPhoto ? 'text-emerald-400' : 'text-zinc-400'}`} />
                   <input
@@ -1879,6 +1894,27 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                           </div>
                         </div>
                         <div>
+                          <label className="block text-[10px] text-zinc-400 mb-0.5">Availability</label>
+                          <select
+                            value={p.availability || 'made-to-order'}
+                            onChange={(e) =>
+                              setData((prev) => ({
+                                ...prev,
+                                portfolio: prev.portfolio.map((x) =>
+                                  x.id === p.id
+                                    ? { ...x, availability: e.target.value as PortfolioAvailability }
+                                    : x
+                                ),
+                              }))
+                            }
+                            className="w-full rounded-lg bg-zinc-950 border border-zinc-700 px-2 py-1 text-zinc-200"
+                          >
+                            <option value="made-to-order">Made to Order</option>
+                            <option value="available">Available Now</option>
+                            <option value="sold">Sold</option>
+                          </select>
+                        </div>
+                        <div>
                           <label className="block text-[10px] text-zinc-400 mb-0.5">Description</label>
                           <textarea
                             rows={2}
@@ -1903,9 +1939,21 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                             {p.startingPrice > 0 ? `From $${p.startingPrice}` : 'Quote Only'}
                           </span>
                         </div>
-                        <span className="inline-block text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 mt-1">
-                          {p.category}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          <span className="inline-block text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300">
+                            {p.category}
+                          </span>
+                          {p.availability === 'available' && (
+                            <span className="inline-block text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-semibold">
+                              Available Now
+                            </span>
+                          )}
+                          {p.availability === 'sold' && (
+                            <span className="inline-block text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-500 border border-zinc-700 font-semibold">
+                              Sold
+                            </span>
+                          )}
+                        </div>
                         {p.description && <p className="text-zinc-400 mt-1.5 text-[11px]">{p.description}</p>}
                       </div>
                     )}

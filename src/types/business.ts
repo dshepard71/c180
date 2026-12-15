@@ -71,12 +71,15 @@ export interface AssetRecord {
   photoDataUrl?: string;
 }
 
+export type PortfolioAvailability = 'made-to-order' | 'available' | 'sold';
+
 export interface PortfolioItem {
   id: string;
   itemName: string;
   category: string;
   startingPrice: number;
   description: string;
+  availability?: PortfolioAvailability;
   photoDataUrl?: string;
 }
 
