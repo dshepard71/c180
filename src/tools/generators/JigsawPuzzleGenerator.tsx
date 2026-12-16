@@ -44,47 +44,50 @@ function buildJigsawCutPaths(
   const rand = mulberry32(seed);
   const cellW = widthPt / cols;
   const cellH = heightPt / rows;
+  const minCell = Math.min(cellW, cellH);
   const fmt = (n: number) => n.toFixed(2);
-  const tabScale = Math.max(0.14, Math.min(0.3, (tabSizePct / 100) * 0.22));
+  const baseTabPx = minCell * Math.max(0.16, Math.min(0.3, (tabSizePct / 100) * 0.24));
 
-  // Build one classic jigsaw tab segment from (x0, y0) to (x1, y1) with normal (nx, ny)
+  // Build one classic jigsaw tab segment from (x0, y0) to (x1, y1) with balanced pixel-consistent tab size
+  // and distinct organic offset/skew so blank-sky pieces never false-fit!
   const buildTabSegment = (x0: number, y0: number, x1: number, y1: number, flip: number): string => {
     const dx = x1 - x0;
     const dy = y1 - y0;
     const len = Math.hypot(dx, dy);
     const ux = dx / len;
     const uy = dy / len;
-    // Perpendicular unit vector
     const nx = -uy * flip;
     const ny = ux * flip;
 
-    // Slight organic jitter so tabs look hand-cut / authentic
-    const jitterCenter = (rand() - 0.5) * 0.06;
-    const jitterDepth = 0.92 + rand() * 0.16;
-    const t = tabScale * jitterDepth; // tab protrusion depth ratio
-    const neckHalf = 0.1 + (rand() - 0.5) * 0.015;
-    const headHalf = 0.19 + (rand() - 0.5) * 0.02;
-    const c = 0.5 + jitterCenter;
+    // Distinct organic variation per tab (prevents identical sky pieces & false fits)
+    const c = 0.5 + (rand() - 0.5) * 0.2; // ±10% center shift along edge
+    const tPx = baseTabPx * (0.86 + rand() * 0.28); // balanced physical depth
+    const skew = (rand() - 0.5) * 0.05; // slight left/right head lean
+    const neckHalfPx = minCell * (0.095 + (rand() - 0.5) * 0.025);
+    const headHalfPx = minCell * (0.185 + (rand() - 0.5) * 0.035);
 
-    const pt = (along: number, out: number) => [
-      x0 + ux * (along * len) + nx * (out * len),
-      y0 + uy * (along * len) + ny * (out * len),
+    const pt = (alongPx: number, outPx: number) => [
+      x0 + ux * alongPx + nx * outPx,
+      y0 + uy * alongPx + ny * outPx,
     ];
 
-    const p1 = pt(c - neckHalf - 0.08, -t * 0.12);
-    const p2 = pt(c - neckHalf * 0.85, t * 0.15);
-    const p3 = pt(c - neckHalf, t * 0.35);
+    const centerPx = c * len;
+    const skewPx = skew * minCell;
 
-    const p4 = pt(c - headHalf, t * 0.62);
-    const p5 = pt(c - headHalf * 0.85, t * 1.05);
-    const p6 = pt(c, t * 1.05);
+    const p1 = pt(centerPx - neckHalfPx - minCell * 0.09, -tPx * 0.14);
+    const p2 = pt(centerPx - neckHalfPx * 0.85, tPx * 0.14);
+    const p3 = pt(centerPx - neckHalfPx, tPx * 0.36);
 
-    const p7 = pt(c + headHalf * 0.85, t * 1.05);
-    const p8 = pt(c + headHalf, t * 0.62);
-    const p9 = pt(c + neckHalf, t * 0.35);
+    const p4 = pt(centerPx - headHalfPx + skewPx, tPx * 0.62);
+    const p5 = pt(centerPx - headHalfPx * 0.84 + skewPx, tPx * 1.06);
+    const p6 = pt(centerPx + skewPx, tPx * 1.06);
 
-    const p10 = pt(c + neckHalf * 0.85, t * 0.15);
-    const p11 = pt(c + neckHalf + 0.08, -t * 0.12);
+    const p7 = pt(centerPx + headHalfPx * 0.84 + skewPx, tPx * 1.06);
+    const p8 = pt(centerPx + headHalfPx + skewPx, tPx * 0.62);
+    const p9 = pt(centerPx + neckHalfPx, tPx * 0.36);
+
+    const p10 = pt(centerPx + neckHalfPx * 0.85, tPx * 0.14);
+    const p11 = pt(centerPx + neckHalfPx + minCell * 0.09, -tPx * 0.14);
     const p12 = [x1, y1];
 
     return [
@@ -95,17 +98,30 @@ function buildJigsawCutPaths(
     ].join(' ');
   };
 
+  // Pick mixed in/out directions so no row or column has 3+ identical consecutive flips
+  const pickMixedFlip = (prevFlip: number, sameRun: number): { flip: number; nextRun: number } => {
+    let flip = rand() < 0.5 ? 1 : -1;
+    if (sameRun >= 2 && flip === prevFlip) {
+      flip = -prevFlip;
+    }
+    return { flip, nextRun: flip === prevFlip ? sameRun + 1 : 1 };
+  };
+
   const internalPaths: string[] = [];
 
   // 1. Horizontal internal seams (one continuous path per row divider)
   for (let r = 1; r < rows; r++) {
     const y = r * cellH;
     const parts: string[] = [`M 0.00 ${fmt(y)}`];
+    let prevFlip = 0;
+    let sameRun = 0;
     for (let c = 0; c < cols; c++) {
       const x0 = c * cellW;
       const x1 = (c + 1) * cellW;
-      const flip = rand() < 0.5 ? 1 : -1;
-      parts.push(buildTabSegment(x0, y, x1, y, flip));
+      const res = pickMixedFlip(prevFlip, sameRun);
+      prevFlip = res.flip;
+      sameRun = res.nextRun;
+      parts.push(buildTabSegment(x0, y, x1, y, res.flip));
     }
     internalPaths.push(`<path d="${parts.join(' ')}" />`);
   }
@@ -114,11 +130,15 @@ function buildJigsawCutPaths(
   for (let c = 1; c < cols; c++) {
     const x = c * cellW;
     const parts: string[] = [`M ${fmt(x)} 0.00`];
+    let prevFlip = 0;
+    let sameRun = 0;
     for (let r = 0; r < rows; r++) {
       const y0 = r * cellH;
       const y1 = (r + 1) * cellH;
-      const flip = rand() < 0.5 ? 1 : -1;
-      parts.push(buildTabSegment(x, y0, x, y1, flip));
+      const res = pickMixedFlip(prevFlip, sameRun);
+      prevFlip = res.flip;
+      sameRun = res.nextRun;
+      parts.push(buildTabSegment(x, y0, x, y1, res.flip));
     }
     internalPaths.push(`<path d="${parts.join(' ')}" />`);
   }
