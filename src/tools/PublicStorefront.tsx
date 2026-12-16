@@ -24,6 +24,7 @@ import type { PortfolioItem, QuoteRequest, ShopEvent } from '../types/business';
 import {
   loadPublicEvents,
   loadPublicPortfolio,
+  recordPublicSiteVisit,
   submitPublicQuoteRequest,
   type PublicEventInfo,
 } from '../lib/firebaseSync';
@@ -64,6 +65,12 @@ const DELIVERY_OPTIONS = [
  */
 const APPS_SCRIPT_QUOTE_WEBHOOK_URL =
   'https://script.google.com/macros/s/AKfycbzcToNu3jTa9QL_KEQ3A20I2dNZuyA-2fE5KVReVpTaFPLcMSD62oV9rCiv9Zc4poilWw/exec';
+
+/**
+ * Optional Google Analytics 4 Measurement ID (e.g. 'G-XXXXXXXXXX').
+ * Automatically skipped on owner devices so your own visits are never counted.
+ */
+const GA4_MEASUREMENT_ID = '';
 
 export default function PublicStorefront({
   previewPortfolio,
@@ -106,6 +113,35 @@ export default function PublicStorefront({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
+
+  // Record 1 unique session visit for non-owner visitors (skips owner preview & any device you've signed into)
+  useEffect(() => {
+    if (isOwnerPreview) return;
+    try {
+      if (localStorage.getItem('shepscw_is_owner') === '1') return;
+      if (!sessionStorage.getItem('shepscw_visit_logged')) {
+        sessionStorage.setItem('shepscw_visit_logged', '1');
+        const fromFb = /facebook\.com|fb\.com|fb\.me/i.test(document.referrer || '');
+        void recordPublicSiteVisit(fromFb);
+      }
+      if (GA4_MEASUREMENT_ID && !document.getElementById('shepscw-ga4')) {
+        const s = document.createElement('script');
+        s.id = 'shepscw-ga4';
+        s.async = true;
+        s.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(GA4_MEASUREMENT_ID)}`;
+        document.head.appendChild(s);
+        const w = window as unknown as { dataLayer?: unknown[]; gtag?: (...args: unknown[]) => void };
+        w.dataLayer = w.dataLayer || [];
+        w.gtag = function (...args: unknown[]) {
+          w.dataLayer?.push(args);
+        };
+        w.gtag('js', new Date());
+        w.gtag('config', GA4_MEASUREMENT_ID);
+      }
+    } catch {
+      // ignore storage/network errors
+    }
+  }, [isOwnerPreview]);
 
   useEffect(() => {
     if (previewPortfolio) {

@@ -13,17 +13,25 @@ import {
   Upload,
   Plus,
   Store,
+  Eye,
 } from 'lucide-react';
 import type { BusinessData, ShopEvent } from '../types/business';
 import type { ShopOrder } from '../types/shop';
+import type { DailySiteAnalytics } from '../lib/firebaseSync';
 
 interface BusinessDashboardProps {
   data: BusinessData;
   orders: ShopOrder[];
+  siteAnalytics?: DailySiteAnalytics[];
   onNavigate: (tool: 'dashboard' | 'business' | 'orders' | 'quote' | 'laser' | 'stager', subTab?: string) => void;
 }
 
-export default function BusinessDashboard({ data, orders, onNavigate }: BusinessDashboardProps) {
+export default function BusinessDashboard({
+  data,
+  orders,
+  siteAnalytics = [],
+  onNavigate,
+}: BusinessDashboardProps) {
   // Available years from Sales / Expenses / Events
   const years = useMemo(() => {
     const set = new Set<string>();
@@ -56,6 +64,33 @@ export default function BusinessDashboard({ data, orders, onNavigate }: Business
   const totalMiles = filteredMileage.reduce((s, m) => s + (m.inProgress ? 0 : m.miles), 0);
   const mileageDeduction = totalMiles * (data.irsMileageRate || 0.7);
   const totalAssetsValue = data.assets.filter((a) => a.status !== 'Sold').reduce((s, a) => s + a.purchasePrice, 0);
+
+  // Public Storefront Visitor Stats (excludes owner devices)
+  const visitorStats = useMemo(() => {
+    const now = new Date();
+    const fmt = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const todayId = fmt(now);
+    const d7 = new Date(now.getTime() - 6 * 86400000);
+    const d30 = new Date(now.getTime() - 29 * 86400000);
+    const cut7 = fmt(d7);
+    const cut30 = fmt(d30);
+
+    let today = 0;
+    let last7 = 0;
+    let last30 = 0;
+    let allTime = 0;
+    let fromFacebook = 0;
+
+    for (const row of siteAnalytics) {
+      allTime += row.visits;
+      fromFacebook += row.fromFacebook;
+      if (row.date === todayId) today += row.visits;
+      if (row.date >= cut7) last7 += row.visits;
+      if (row.date >= cut30) last30 += row.visits;
+    }
+    return { today, last7, last30, allTime, fromFacebook };
+  }, [siteAnalytics]);
 
   let meSales = 0;
   let nhSales = 0;
@@ -165,6 +200,41 @@ export default function BusinessDashboard({ data, orders, onNavigate }: Business
               <Upload className="w-3.5 h-3.5" />
               Import Google Sheets CSV
             </button>
+          </div>
+        </div>
+
+        {/* Public Site Visitor Stats Strip (excludes owner devices) */}
+        <div className="p-3.5 rounded-2xl bg-zinc-900/70 border border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <div className="p-2 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-300">
+              <Eye className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="text-xs font-bold text-white">Public Site Visitors</div>
+              <div className="text-[10px] text-zinc-400">shepscw.web.app &bull; Your own devices excluded</div>
+            </div>
+          </div>
+          <div className="grid grid-cols-5 gap-3 sm:gap-5 text-center">
+            <div>
+              <div className="text-[10px] text-zinc-400">Today</div>
+              <div className="text-sm font-extrabold font-mono text-white">{visitorStats.today}</div>
+            </div>
+            <div>
+              <div className="text-[10px] text-zinc-400">7 Days</div>
+              <div className="text-sm font-extrabold font-mono text-sky-300">{visitorStats.last7}</div>
+            </div>
+            <div>
+              <div className="text-[10px] text-zinc-400">30 Days</div>
+              <div className="text-sm font-extrabold font-mono text-amber-300">{visitorStats.last30}</div>
+            </div>
+            <div>
+              <div className="text-[10px] text-zinc-400">All-Time</div>
+              <div className="text-sm font-extrabold font-mono text-emerald-300">{visitorStats.allTime}</div>
+            </div>
+            <div>
+              <div className="text-[10px] text-zinc-400">From FB</div>
+              <div className="text-sm font-extrabold font-mono text-indigo-300">{visitorStats.fromFacebook}</div>
+            </div>
           </div>
         </div>
 

@@ -39,10 +39,12 @@ import {
   deleteQuoteRequest,
   loadAllFromFirestore,
   loadQuoteRequests,
+  loadSiteAnalytics,
   signInWithGoogleOwner,
   signOutOwner,
   subscribeToAuth,
   syncStateToFirestore,
+  type DailySiteAnalytics,
 } from './lib/firebaseSync';
 
 type HubTool = 'dashboard' | 'business' | 'orders' | 'quote' | 'cutlist' | 'laser' | 'stager';
@@ -57,6 +59,7 @@ export default function App() {
   const [activeTool, setActiveTool] = useState<HubTool>('dashboard');
   const [previewPublicSite, setPreviewPublicSite] = useState<boolean>(false);
   const [quoteRequests, setQuoteRequests] = useState<QuoteRequest[]>([]);
+  const [siteAnalytics, setSiteAnalytics] = useState<DailySiteAnalytics[]>([]);
   const [laserSubView, setLaserSubView] = useState<'studio' | 'generators'>('studio');
   const [businessSubTab, setBusinessSubTab] = useState<BusinessSubTab>('sales');
   const [editingOrderForQuote, setEditingOrderForQuote] = useState<ShopOrder | null>(null);
@@ -145,9 +148,18 @@ export default function App() {
         }
         cloudLoadedRef.current = true;
         setSyncState('synced');
-        // Also load incoming customer quote requests from the public storefront
-        const reqs = await loadQuoteRequests();
-        if (!cancelled) setQuoteRequests(reqs);
+        // Mark this browser/device as owner so public storefront visits from it are never counted
+        try {
+          localStorage.setItem('shepscw_is_owner', '1');
+        } catch {
+          // ignore
+        }
+        // Load incoming customer quote requests & public site visitor stats
+        const [reqs, stats] = await Promise.all([loadQuoteRequests(), loadSiteAnalytics()]);
+        if (!cancelled) {
+          setQuoteRequests(reqs);
+          setSiteAnalytics(stats);
+        }
       } catch (err) {
         if (!cancelled) {
           setSyncState('error');
@@ -511,7 +523,12 @@ export default function App() {
 
       {/* Active View (Laser Studio stays mounted so artwork isn't lost when switching tabs) */}
       {activeTool === 'dashboard' && (
-        <BusinessDashboard data={businessData} orders={orders} onNavigate={handleNavigate} />
+        <BusinessDashboard
+          data={businessData}
+          orders={orders}
+          siteAnalytics={siteAnalytics}
+          onNavigate={handleNavigate}
+        />
       )}
       {activeTool === 'business' && (
         <BusinessTracker data={businessData} setData={setBusinessData} initialTab={businessSubTab} />

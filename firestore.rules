@@ -17,6 +17,13 @@ service cloud.firestore {
       allow write: if isOwner();
     }
 
+    // Public daily visitor counters (write-only increment for non-owner visitors; owner-only read)
+    match /siteAnalytics/{dateId} {
+      allow create, update: if dateId.matches('^20[0-9]{2}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.keys().hasOnly(['date', 'visits', 'fromFacebook']);
+      allow read, delete: if isOwner();
+    }
+
     // Public customer Quote Request submissions (write-only for visitors; only owner can read/manage)
     match /quoteRequests/{docId} {
       allow create: if request.resource.data.customerName is string

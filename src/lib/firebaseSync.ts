@@ -16,6 +16,7 @@ import {
   setDoc,
   deleteDoc,
   writeBatch,
+  increment,
 } from 'firebase/firestore';
 import { EMPTY_BUSINESS_DATA, type BusinessData, type PortfolioItem, type QuoteRequest } from '../types/business';
 import type { ShopOrder } from '../types/shop';
@@ -305,4 +306,51 @@ export async function loadQuoteRequests(): Promise<QuoteRequest[]> {
  */
 export async function deleteQuoteRequest(id: string): Promise<void> {
   await deleteDoc(doc(db, 'quoteRequests', id));
+}
+
+export interface DailySiteAnalytics {
+  date: string; // YYYY-MM-DD
+  visits: number;
+  fromFacebook: number;
+}
+
+/**
+ * Public storefront: log 1 unique session visit (skipped for owner devices).
+ */
+export async function recordPublicSiteVisit(isFromFacebook: boolean): Promise<void> {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  const dateId = `${y}-${m}-${d}`;
+  await setDoc(
+    doc(db, 'siteAnalytics', dateId),
+    {
+      date: dateId,
+      visits: increment(1),
+      ...(isFromFacebook ? { fromFacebook: increment(1) } : {}),
+    },
+    { merge: true }
+  );
+}
+
+/**
+ * Owner-only: load daily visitor stats for the Shop Hub Dashboard.
+ */
+export async function loadSiteAnalytics(): Promise<DailySiteAnalytics[]> {
+  try {
+    const snap = await getDocs(collection(db, 'siteAnalytics'));
+    const list = snap.docs.map((d) => {
+      const raw = d.data() as Partial<DailySiteAnalytics>;
+      return {
+        date: raw.date || d.id,
+        visits: Number(raw.visits) || 0,
+        fromFacebook: Number(raw.fromFacebook) || 0,
+      };
+    });
+    list.sort((a, b) => b.date.localeCompare(a.date));
+    return list;
+  } catch {
+    return [];
+  }
 }
