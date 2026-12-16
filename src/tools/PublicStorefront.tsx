@@ -67,10 +67,10 @@ const APPS_SCRIPT_QUOTE_WEBHOOK_URL =
   'https://script.google.com/macros/s/AKfycbzcToNu3jTa9QL_KEQ3A20I2dNZuyA-2fE5KVReVpTaFPLcMSD62oV9rCiv9Zc4poilWw/exec';
 
 /**
- * Optional Google Analytics 4 Measurement ID (e.g. 'G-XXXXXXXXXX').
+ * Google Tag Manager / Google Analytics container ID.
  * Automatically skipped on owner devices so your own visits are never counted.
  */
-const GA4_MEASUREMENT_ID = '';
+const GTM_CONTAINER_ID = 'GTM-TB9XDWZ3';
 
 export default function PublicStorefront({
   previewPortfolio,
@@ -124,19 +124,19 @@ export default function PublicStorefront({
         const fromFb = /facebook\.com|fb\.com|fb\.me/i.test(document.referrer || '');
         void recordPublicSiteVisit(fromFb);
       }
-      if (GA4_MEASUREMENT_ID && !document.getElementById('shepscw-ga4')) {
-        const s = document.createElement('script');
-        s.id = 'shepscw-ga4';
-        s.async = true;
-        s.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(GA4_MEASUREMENT_ID)}`;
-        document.head.appendChild(s);
+      if (GTM_CONTAINER_ID && !document.getElementById('shepscw-gtm')) {
         const w = window as unknown as { dataLayer?: unknown[]; gtag?: (...args: unknown[]) => void };
         w.dataLayer = w.dataLayer || [];
+        w.dataLayer.push({ 'gtm.start': new Date().getTime(), event: 'gtm.js' });
         w.gtag = function (...args: unknown[]) {
           w.dataLayer?.push(args);
         };
         w.gtag('js', new Date());
-        w.gtag('config', GA4_MEASUREMENT_ID);
+        const s = document.createElement('script');
+        s.id = 'shepscw-gtm';
+        s.async = true;
+        s.src = `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(GTM_CONTAINER_ID)}`;
+        document.head.appendChild(s);
       }
     } catch {
       // ignore storage/network errors
