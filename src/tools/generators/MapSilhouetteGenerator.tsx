@@ -14,14 +14,15 @@ import {
 } from 'lucide-react';
 import polygonClipping, { type MultiPolygon, type Ring } from 'polygon-clipping';
 import NumericInput from '../../components/NumericInput';
+import HangingHoleSlider from '../../components/HangingHoleSlider';
 import {
   PT_PER_INCH,
+  PT_PER_MM,
   buildC180SheetSvg,
   buildNormalizedTextOutline,
   downloadSvgFile,
   loadBundledFont,
   preloadAllBundledFonts,
-  type HoopSize,
   type PackedSheetResult,
 } from '../../lib/generatorEngine';
 import {
@@ -31,6 +32,7 @@ import {
   multiPolygonToSvgPathD,
   starMultiPolygon,
 } from '../../lib/booleanSvg';
+import type { CustomizerSpec } from '../../types/business';
 
 interface StateShapeData {
   code: string;
@@ -57,7 +59,13 @@ const CAPTION_FONTS = [
   { id: 'bundled:graduate', label: 'Varsity', family: 'GenGraduate' },
 ];
 
-export default function MapSilhouetteGenerator() {
+type MapInitialParams = Extract<CustomizerSpec, { generator: 'map-silhouette' }>['params'];
+
+interface MapSilhouetteGeneratorProps {
+  initialParams?: MapInitialParams | null;
+}
+
+export default function MapSilhouetteGenerator({ initialParams }: MapSilhouetteGeneratorProps) {
   const [states, setStates] = useState<StateShapeData[]>([]);
   const [loadingStates, setLoadingStates] = useState<boolean>(true);
   const [selectedCode, setSelectedCode] = useState<string>('ME');
@@ -74,7 +82,8 @@ export default function MapSilhouetteGenerator() {
   const [pinYPct, setPinYPct] = useState<number>(72);
   const [clickTarget, setClickTarget] = useState<'pin' | 'caption'>('pin');
 
-  const [hoopSize, setHoopSize] = useState<HoopSize>('small');
+  const [includeHoop, setIncludeHoop] = useState<boolean>(true);
+  const [holeDiameterMm, setHoleDiameterMm] = useState<number>(3);
   const [hoopNudgeXPct, setHoopNudgeXPct] = useState<number>(0);
   const [hoopNudgeYPct, setHoopNudgeYPct] = useState<number>(0);
 
@@ -97,6 +106,19 @@ export default function MapSilhouetteGenerator() {
 
   const runCounterRef = useRef(0);
   const svgContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!initialParams) return;
+    setSelectedCode(initialParams.selectedCode);
+    setCaption(initialParams.caption);
+    setCaptionFontId(initialParams.captionFontId);
+    setCaptionXPct(initialParams.captionXPct);
+    setCaptionYPct(initialParams.captionYPct);
+    setPinType(initialParams.pinType);
+    setPinXPct(initialParams.pinXPct);
+    setPinYPct(initialParams.pinYPct);
+    setMaxDimIn(initialParams.maxDimIn);
+  }, [initialParams]);
 
   useEffect(() => {
     preloadAllBundledFonts();
@@ -168,9 +190,10 @@ export default function MapSilhouetteGenerator() {
 
         // Weld optional top hanging hoop cleanly onto the highest anchor point of the state
         let hoopHolePt: { cx: number; cy: number; r: number } | null = null;
-        if (hoopSize !== 'none') {
-          const outerR = hoopSize === 'small' ? 12.5 : 16.5;
-          const holeR = hoopSize === 'small' ? 5.0 : 7.2;
+        if (includeHoop) {
+          const holeR = holeDiameterMm * 0.5 * PT_PER_MM;
+          const wallPt = 2.75 * PT_PER_MM;
+          const outerR = holeR + wallPt;
           const hx =
             currentState.topAnchor.x * scale + (hoopNudgeXPct / 100) * stateWpt;
           const hy =
@@ -322,7 +345,8 @@ export default function MapSilhouetteGenerator() {
     pinSizePct,
     pinXPct,
     pinYPct,
-    hoopSize,
+    includeHoop,
+    holeDiameterMm,
     hoopNudgeXPct,
     hoopNudgeYPct,
     maxDimIn,
@@ -548,26 +572,14 @@ export default function MapSilhouetteGenerator() {
           </div>
 
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
-              Top Hanging Hoop
-            </label>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(['none', 'small', 'large'] as const).map((sz) => (
-                <button
-                  key={sz}
-                  type="button"
-                  onClick={() => setHoopSize(sz)}
-                  className={`py-1.5 rounded-lg text-xs font-semibold capitalize border ${
-                    hoopSize === sz
-                      ? 'bg-amber-500/20 border-amber-500 text-amber-300'
-                      : 'bg-zinc-950 border-zinc-800 text-zinc-400'
-                  }`}
-                >
-                  {sz}
-                </button>
-              ))}
-            </div>
-            {hoopSize !== 'none' && (
+            <HangingHoleSlider
+              enabled={includeHoop}
+              onEnabledChange={setIncludeHoop}
+              holeDiameterMm={holeDiameterMm}
+              onHoleDiameterMmChange={setHoleDiameterMm}
+              checkboxLabel="Top Hanging Hoop"
+            />
+            {includeHoop && (
               <div className="flex items-center justify-between gap-2 mt-2">
                 <span className="text-[11px] text-zinc-500">Nudge Hoop:</span>
                 <div className="flex items-center gap-1">

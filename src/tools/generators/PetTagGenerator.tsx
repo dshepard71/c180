@@ -8,8 +8,10 @@ import {
 } from 'lucide-react';
 import polygonClipping, { type MultiPolygon } from 'polygon-clipping';
 import NumericInput from '../../components/NumericInput';
+import HangingHoleSlider from '../../components/HangingHoleSlider';
 import {
   PT_PER_INCH,
+  PT_PER_MM,
   buildC180SheetSvg,
   buildNormalizedTextOutline,
   downloadSvgFile,
@@ -54,6 +56,8 @@ export default function PetTagGenerator() {
   const [backLine2, setBackLine2] = useState<string>('207-555-0192');
   const [fontId, setFontId] = useState<string>('bundled:luckiest-guy');
   const [widthIn, setWidthIn] = useState<number>(1.5);
+  const [includeHangingHole, setIncludeHangingHole] = useState<boolean>(true);
+  const [holeDiameterMm, setHoleDiameterMm] = useState<number>(3.5);
   const [includeCutOutline, setIncludeCutOutline] = useState<boolean>(true);
   const [previewStyle, setPreviewStyle] = useState<'wood' | 'vectors'>('wood');
 
@@ -91,15 +95,20 @@ export default function PetTagGenerator() {
         }
 
         // Top collar ring boss welded cleanly to top-center
-        const bossOuterR = Math.max(8, W * 0.085);
-        const holeR = Math.max(3.6, W * 0.038);
+        const holeR = holeDiameterMm * 0.5 * PT_PER_MM;
+        const wallPt = 2.6 * PT_PER_MM;
+        const bossOuterR = holeR + wallPt;
         const holeCx = W * 0.5;
-        const holeCy = shape === 'bone' ? H * 0.28 - bossOuterR * 0.7 : shape === 'heart' ? H * 0.14 : -bossOuterR * 0.35;
+        const holeCy =
+          shape === 'bone'
+            ? H * 0.28 - bossOuterR * 0.7
+            : shape === 'heart'
+            ? H * 0.14 - Math.max(0, holeR - 4) * 0.45
+            : -bossOuterR * 0.35;
 
-        const weldedOuter = polygonClipping.union(
-          baseMp,
-          circleMultiPolygon(holeCx, holeCy, bossOuterR, 36)
-        );
+        const weldedOuter = includeHangingHole
+          ? polygonClipping.union(baseMp, circleMultiPolygon(holeCx, holeCy, bossOuterR, 36))
+          : baseMp;
         const bounds = getMultiPolygonBounds(weldedOuter);
         const tx = -bounds.minX;
         const ty = -bounds.minY;
@@ -107,11 +116,12 @@ export default function PetTagGenerator() {
         const outerD = multiPolygonToSvgPathD(weldedOuter, tx, ty);
         const finalHoleCx = holeCx + tx;
         const finalHoleCy = holeCy + ty;
-        const cutBase = includeCutOutline
-          ? `<path d="${outerD}"/><circle cx="${finalHoleCx.toFixed(
+        const holeCutSvg = includeHangingHole
+          ? `<circle cx="${finalHoleCx.toFixed(2)}" cy="${finalHoleCy.toFixed(2)}" r="${holeR.toFixed(
               2
-            )}" cy="${finalHoleCy.toFixed(2)}" r="${holeR.toFixed(2)}"/>`
+            )}"/>`
           : '';
+        const cutBase = includeCutOutline ? `<path d="${outerD}"/>${holeCutSvg}` : '';
 
         // Front engraved name
         const cleanName = petName.trim();
@@ -191,14 +201,22 @@ export default function PetTagGenerator() {
           </defs>
           <g>
             <path d="${outerD}" fill="url(#petWood)" stroke="#6b3d17" stroke-width="1.6"/>
-            <circle cx="${finalHoleCx.toFixed(2)}" cy="${finalHoleCy.toFixed(2)}" r="${holeR.toFixed(2)}" fill="#18181b" stroke="#6b3d17" stroke-width="1"/>
+            ${
+              includeHangingHole
+                ? `<circle cx="${finalHoleCx.toFixed(2)}" cy="${finalHoleCy.toFixed(2)}" r="${holeR.toFixed(2)}" fill="#18181b" stroke="#6b3d17" stroke-width="1"/>`
+                : ''
+            }
             <g fill="#231206">${frontEngrave}</g>
           </g>
           ${
             includeBack
               ? `<g transform="translate(${(bounds.width + gap).toFixed(2)}, 0)">
                   <path d="${outerD}" fill="url(#petWood)" stroke="#6b3d17" stroke-width="1.6"/>
-                  <circle cx="${finalHoleCx.toFixed(2)}" cy="${finalHoleCy.toFixed(2)}" r="${holeR.toFixed(2)}" fill="#18181b" stroke="#6b3d17" stroke-width="1"/>
+                  ${
+                    includeHangingHole
+                      ? `<circle cx="${finalHoleCx.toFixed(2)}" cy="${finalHoleCy.toFixed(2)}" r="${holeR.toFixed(2)}" fill="#18181b" stroke="#6b3d17" stroke-width="1"/>`
+                      : ''
+                  }
                   <g fill="#231206">${backEngrave}</g>
                 </g>`
               : ''
@@ -214,7 +232,7 @@ export default function PetTagGenerator() {
     }, 150);
 
     return () => window.clearTimeout(timer);
-  }, [shape, petName, includeBack, backLine1, backLine2, fontId, widthIn, includeCutOutline]);
+  }, [shape, petName, includeBack, backLine1, backLine2, fontId, widthIn, includeHangingHole, holeDiameterMm, includeCutOutline]);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[370px_1fr] gap-4 items-start">
@@ -356,6 +374,16 @@ export default function PetTagGenerator() {
             />
             Include Red outer cutline <span className="text-zinc-500">(uncheck for anodized metal blanks)</span>
           </label>
+        </div>
+
+        <div className="pt-1 border-t border-zinc-800">
+          <HangingHoleSlider
+            enabled={includeHangingHole}
+            onEnabledChange={setIncludeHangingHole}
+            holeDiameterMm={holeDiameterMm}
+            onHoleDiameterMmChange={setHoleDiameterMm}
+            checkboxLabel="Top Collar Ring Hole"
+          />
         </div>
 
         <button

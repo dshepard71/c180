@@ -14,6 +14,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import NumericInput from '../../components/NumericInput';
+import HangingHoleSlider from '../../components/HangingHoleSlider';
 import {
   BUNDLED_GENERATOR_FONTS,
   PT_PER_MM,
@@ -24,7 +25,6 @@ import {
   preloadAllBundledFonts,
   resolveGeneratorFont,
   type GeneratedLaserItem,
-  type HoopSize,
   type PackedSheetResult,
 } from '../../lib/generatorEngine';
 import {
@@ -54,7 +54,8 @@ export default function NameKeychainGenerator() {
   const [offsetMm, setOffsetMm] = useState<number>(4);
   const [letterSpacingPt, setLetterSpacingPt] = useState<number>(0);
 
-  const [hoopSize, setHoopSize] = useState<HoopSize>('small');
+  const [includeHoop, setIncludeHoop] = useState<boolean>(true);
+  const [holeDiameterMm, setHoleDiameterMm] = useState<number>(3.5);
   const [hoopNudgeXMm, setHoopNudgeXMm] = useState<number>(0);
   const [hoopNudgeYMm, setHoopNudgeYMm] = useState<number>(0);
 
@@ -131,7 +132,8 @@ export default function NameKeychainGenerator() {
             artHeightPt: outline.heightPt,
             silhouetteSvgInner: engravePath,
             offsetMm,
-            hoopSize,
+            hoopSize: includeHoop ? 'small' : 'none',
+            hoopHoleDiameterMm: includeHoop ? holeDiameterMm : undefined,
             hoopNudgeXMm,
             hoopNudgeYMm,
           });
@@ -178,7 +180,8 @@ export default function NameKeychainGenerator() {
     nameWidthMm,
     offsetMm,
     letterSpacingPt,
-    hoopSize,
+    includeHoop,
+    holeDiameterMm,
     hoopNudgeXMm,
     hoopNudgeYMm,
   ]);
@@ -416,29 +419,17 @@ export default function NameKeychainGenerator() {
 
         {/* Hanging Hoop */}
         <div>
-          <label className="block text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
-            Hanging Hoop
-          </label>
-          <div className="grid grid-cols-3 gap-1.5">
-            {(['none', 'small', 'large'] as const).map((sz) => (
-              <button
-                key={sz}
-                type="button"
-                onClick={() => setHoopSize(sz)}
-                className={`py-1.5 rounded-lg text-xs font-semibold capitalize border transition-colors ${
-                  hoopSize === sz
-                    ? 'bg-amber-500/20 border-amber-500 text-amber-300'
-                    : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                {sz}
-              </button>
-            ))}
-          </div>
+          <HangingHoleSlider
+            enabled={includeHoop}
+            onEnabledChange={setIncludeHoop}
+            holeDiameterMm={holeDiameterMm}
+            onHoleDiameterMmChange={setHoleDiameterMm}
+            checkboxLabel="Hanging Hoop"
+          />
         </div>
 
         {/* Hoop Position Nudges */}
-        {hoopSize !== 'none' && (
+        {includeHoop && (
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label className="text-xs font-bold uppercase tracking-wider text-zinc-400">

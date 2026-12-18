@@ -69,6 +69,20 @@ export const BUNDLED_GENERATOR_FONTS: BundledFontDef[] = [
     family: 'GenAnton',
     category: 'varsity',
   },
+  {
+    id: 'bundled:national-park',
+    label: 'National Park',
+    file: '/fonts/NationalPark-Bold.ttf',
+    family: 'GenNationalPark',
+    category: 'display',
+  },
+  {
+    id: 'bundled:arvo-bold',
+    label: 'Arvo Slab',
+    file: '/fonts/Arvo-Bold.ttf',
+    family: 'GenArvoBold',
+    category: 'varsity',
+  },
 ];
 
 const bundledFontCache = new Map<string, opentype.Font>();
@@ -491,6 +505,13 @@ export function getHoopSpec(size: HoopSize): HoopSpec | null {
   };
 }
 
+export function getHoopSpecFromDiameterMm(holeDiameterMm: number, wallMm = 2.8): HoopSpec {
+  const clampedHoleMm = Math.max(1.5, Math.min(12, holeDiameterMm));
+  const holeRadiusPt = clampedHoleMm * 0.5 * PT_PER_MM;
+  const outerRadiusPt = (clampedHoleMm * 0.5 + wallMm) * PT_PER_MM;
+  return { outerRadiusPt, holeRadiusPt };
+}
+
 export interface OffsetContourInput {
   /** Width & height of the inner artwork bounding box in points (72pt = 1in) */
   artWidthPt: number;
@@ -501,6 +522,8 @@ export interface OffsetContourInput {
   offsetMm: number;
   /** Hanging hoop option */
   hoopSize: HoopSize;
+  /** Optional exact hanging hole diameter in mm (overrides preset hole size when hoopSize !== 'none') */
+  hoopHoleDiameterMm?: number;
   /** Manual hoop nudges in mm */
   hoopNudgeXMm: number;
   hoopNudgeYMm: number;
@@ -527,7 +550,12 @@ export async function generateOffsetCutContour(
   input: OffsetContourInput
 ): Promise<OffsetContourOutput> {
   const offsetPt = Math.max(1.5, input.offsetMm * PT_PER_MM);
-  const hoopSpec = getHoopSpec(input.hoopSize);
+  const hoopSpec =
+    input.hoopSize === 'none'
+      ? null
+      : typeof input.hoopHoleDiameterMm === 'number' && input.hoopHoleDiameterMm > 0
+      ? getHoopSpecFromDiameterMm(input.hoopHoleDiameterMm)
+      : getHoopSpec(input.hoopSize);
 
   const nudgeXPt = input.hoopNudgeXMm * PT_PER_MM;
   const nudgeYPt = input.hoopNudgeYMm * PT_PER_MM;
@@ -592,7 +620,8 @@ export async function generateOffsetCutContour(
   if (hoopSpec) {
     // Anchor hoop right on the left edge of the dilated contour so it fuses strongly
     const leftEdgeWorldX = (minMaskX < cw ? minMaskX / pxPerPt : padLeft) - offsetPt;
-    const defaultHoopX = leftEdgeWorldX - hoopSpec.outerRadiusPt * 0.25;
+    const defaultHoopX =
+      leftEdgeWorldX - Math.max(hoopSpec.outerRadiusPt * 0.25, hoopSpec.holeRadiusPt * 0.55);
     const defaultHoopY = padTop + input.artHeightPt * 0.5;
 
     const hx = defaultHoopX + nudgeXPt;

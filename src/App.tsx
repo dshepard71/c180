@@ -32,6 +32,7 @@ import {
   BUSINESS_STORAGE_KEY,
   EMPTY_BUSINESS_DATA,
   type BusinessData,
+  type CustomizerSpec,
   type QuoteRequest,
 } from './types/business';
 import {
@@ -63,6 +64,7 @@ export default function App() {
   const [laserSubView, setLaserSubView] = useState<'studio' | 'generators'>('studio');
   const [businessSubTab, setBusinessSubTab] = useState<BusinessSubTab>('sales');
   const [editingOrderForQuote, setEditingOrderForQuote] = useState<ShopOrder | null>(null);
+  const [pendingGeneratorSpec, setPendingGeneratorSpec] = useState<CustomizerSpec | null>(null);
   const [mobileMoreOpen, setMobileMoreOpen] = useState<boolean>(false);
 
   const [orders, setOrders] = useState<ShopOrder[]>(() => {
@@ -293,12 +295,16 @@ export default function App() {
       woodMaterial: '',
       dimensions: req.dimensions || '',
       finishRecipe: '',
-      notes: `${req.details}${req.deliveryPreference ? `\nDelivery: ${req.deliveryPreference}` : ''}`,
+      notes: `${req.details}${req.deliveryPreference ? `\nDelivery: ${req.deliveryPreference}` : ''}${
+        req.neededBy ? `\nNeeded by: ${req.neededBy}` : ''
+      }`,
       status: 'Inquiry',
-      dueDate: '',
+      dueDate: req.neededBy || '',
       totalPrice: 0,
       depositPaid: 0,
       createdAt: new Date().toISOString().slice(0, 10),
+      ...(req.photoDataUrl ? { photoDataUrl: req.photoDataUrl } : {}),
+      ...(req.customizerSpec ? { customizerSpec: req.customizerSpec } : {}),
     };
     setOrders((prev) => [newOrder, ...prev]);
     setQuoteRequests((prev) => prev.filter((q) => q.id !== req.id));
@@ -320,6 +326,12 @@ export default function App() {
     } catch {
       // ignore
     }
+  };
+
+  const handleOpenInGenerator = (spec: CustomizerSpec) => {
+    setPendingGeneratorSpec(spec);
+    setLaserSubView('generators');
+    setActiveTool('laser');
   };
 
   // --- PUBLIC STOREFRONT (when not signed in) & OWNER PREVIEW ---
@@ -345,6 +357,7 @@ export default function App() {
       <PublicStorefront
         previewPortfolio={businessData.portfolio}
         previewEvents={businessData.events}
+        previewReviews={businessData.reviews}
         isOwnerPreview
         onOwnerSignIn={() => {}}
         onExitOwnerPreview={() => setPreviewPublicSite(false)}
@@ -581,7 +594,12 @@ export default function App() {
         <div className={laserSubView === 'studio' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
           <LaserStudio />
         </div>
-        {laserSubView === 'generators' && <LaserGenerators />}
+        {laserSubView === 'generators' && (
+          <LaserGenerators
+            pendingSpec={pendingGeneratorSpec}
+            onConsumePendingSpec={() => setPendingGeneratorSpec(null)}
+          />
+        )}
       </div>
       {activeTool === 'stager' && <PhotoStager />}
       {activeTool === 'cutlist' && <CutListOptimizer />}
@@ -601,6 +619,7 @@ export default function App() {
           quoteRequests={quoteRequests}
           onConvertQuoteRequest={handleConvertQuoteRequest}
           onDismissQuoteRequest={handleDismissQuoteRequest}
+          onOpenInGenerator={handleOpenInGenerator}
         />
       )}
 

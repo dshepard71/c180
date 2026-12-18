@@ -83,6 +83,80 @@ export interface PortfolioItem {
   photoDataUrl?: string;
 }
 
+export interface CustomerReview {
+  id: string;
+  author: string;
+  location?: string;
+  rating: number;
+  quote: string;
+  itemName?: string;
+  source?: 'Facebook' | 'Google' | 'Market' | 'Website';
+  date?: string;
+  photoDataUrl?: string;
+}
+
+export type CustomizerSpec =
+  | {
+      generator: 'christmas-tree';
+      params: {
+        rows: { name: string; petType: 'none' | 'dog' | 'cat' }[];
+        starStyle: 'hollow' | 'solid' | 'none';
+        yearText: string;
+        fontId: string;
+        heightIn: number;
+      };
+    }
+  | {
+      generator: 'crossword-ornament';
+      params: {
+        namesText: string;
+        layoutSeed: number;
+        caption: string;
+        yearText: string;
+        captionFontId: string;
+        sizeIn: number;
+        cornerRoundnessPct: number;
+        showPoints: boolean;
+        layerMode: '2-layer' | '1-layer';
+      };
+    }
+  | {
+      generator: 'cow-tag';
+      params: {
+        namesText: string;
+        fontId: string;
+        orientation: 'vertical' | 'horizontal';
+        layerMode: '2-layer' | '1-layer';
+        heightIn: number;
+      };
+    }
+  | {
+      generator: 'map-silhouette';
+      params: {
+        selectedCode: string;
+        caption: string;
+        captionFontId: string;
+        captionXPct: number;
+        captionYPct: number;
+        pinType: 'heart' | 'star' | 'circle' | 'none';
+        pinXPct: number;
+        pinYPct: number;
+        maxDimIn: number;
+      };
+    }
+  | {
+      generator: 'custom-sign';
+      params: {
+        mainText: string;
+        subLine: string;
+        fontId: string;
+        sizeLabel: string;
+        signShape: 'rectangle' | 'rounded' | 'notched';
+        finishTheme: 'routed-cedar' | '3d-backer';
+        graphicNote?: string;
+      };
+    };
+
 export interface QuoteRequest {
   id: string;
   createdAt: string; // ISO timestamp
@@ -92,8 +166,10 @@ export interface QuoteRequest {
   dimensions: string;
   details: string;
   deliveryPreference: string;
+  neededBy?: string;
   referenceItem?: string;
   photoDataUrl?: string;
+  customizerSpec?: CustomizerSpec;
 }
 
 export interface QuickSalePreset {
@@ -111,6 +187,7 @@ export interface BusinessData {
   mileage: MileageRecord[];
   assets: AssetRecord[];
   portfolio: PortfolioItem[];
+  reviews?: CustomerReview[];
   quickSales: QuickSalePreset[];
   irsMileageRate: number; // e.g., 0.70 $/mile
 }
@@ -185,6 +262,7 @@ export const EMPTY_BUSINESS_DATA: BusinessData = {
   mileage: [],
   assets: [],
   portfolio: [],
+  reviews: [],
   quickSales: DEFAULT_QUICK_SALES,
   irsMileageRate: 0.7,
 };

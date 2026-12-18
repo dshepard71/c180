@@ -14,7 +14,9 @@ import {
   Plus,
   Store,
   Eye,
+  QrCode,
 } from 'lucide-react';
+import BoothQrModal from '../components/BoothQrModal';
 import type { BusinessData, ShopEvent } from '../types/business';
 import type { ShopOrder } from '../types/shop';
 import type { DailySiteAnalytics } from '../lib/firebaseSync';
@@ -44,6 +46,7 @@ export default function BusinessDashboard({
   }, [data]);
 
   const [selectedYear, setSelectedYear] = useState<string>('All');
+  const [qrModalOpen, setQrModalOpen] = useState<boolean>(false);
 
   const eventMap = useMemo(() => {
     const m = new Map<string, ShopEvent>();
@@ -192,6 +195,14 @@ export default function BusinessDashboard({
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              onClick={() => setQrModalOpen(true)}
+              className="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-xs font-semibold text-amber-300 flex items-center gap-1.5 cursor-pointer"
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              Booth QR Signs
+            </button>
             <button
               type="button"
               onClick={() => onNavigate('business', 'import')}
@@ -497,6 +508,8 @@ export default function BusinessDashboard({
           </div>
         </div>
       </div>
+
+      {qrModalOpen && <BoothQrModal onClose={() => setQrModalOpen(false)} />}
     </div>
   );
 }

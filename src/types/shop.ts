@@ -1,3 +1,5 @@
+import type { CustomizerSpec } from './business';
+
 export type OrderCategory = 'Furniture Build' | 'Carved Sign' | 'Laser / Ornaments' | 'Small Goods' | 'Custom';
 
 export type OrderStatus =
@@ -73,6 +75,8 @@ export interface ShopOrder {
   notes: string;
   createdAt: string;
   quoteSnapshot?: QuoteSnapshot;
+  photoDataUrl?: string;
+  customizerSpec?: CustomizerSpec;
 }
 
 export interface FinishRecipe {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -38,6 +38,8 @@ import FingerJointBoxGenerator from './generators/FingerJointBoxGenerator';
 import DoorHangerGenerator from './generators/DoorHangerGenerator';
 import CakeTopperGenerator from './generators/CakeTopperGenerator';
 import JigsawPuzzleGenerator from './generators/JigsawPuzzleGenerator';
+import CowTagGenerator from './generators/CowTagGenerator';
+import type { CustomizerSpec } from '../types/business';
 
 type ActiveGenerator =
   | 'gallery'
@@ -45,6 +47,7 @@ type ActiveGenerator =
   | 'sports-tag'
   | 'christmas-tree'
   | 'crossword-ornament'
+  | 'cow-tag'
   | 'grad-sign'
   | 'map-silhouette'
   | 'split-monogram'
@@ -64,6 +67,7 @@ const NAV_TABS: { id: Exclude<ActiveGenerator, 'gallery'>; label: string }[] = [
   { id: 'sports-tag', label: 'Sports Tags' },
   { id: 'christmas-tree', label: 'Name Tree' },
   { id: 'crossword-ornament', label: 'Crossword' },
+  { id: 'cow-tag', label: 'Cow Tags' },
   { id: 'grad-sign', label: 'Grad Sign' },
   { id: 'map-silhouette', label: 'State Maps' },
   { id: 'split-monogram', label: 'Monogram' },
@@ -79,8 +83,23 @@ const NAV_TABS: { id: Exclude<ActiveGenerator, 'gallery'>; label: string }[] = [
   { id: 'jigsaw-puzzle', label: 'Jigsaw Puzzle' },
 ];
 
-export default function LaserGenerators() {
+interface LaserGeneratorsProps {
+  pendingSpec?: CustomizerSpec | null;
+  onConsumePendingSpec?: () => void;
+}
+
+export default function LaserGenerators({ pendingSpec, onConsumePendingSpec }: LaserGeneratorsProps) {
   const [activeGen, setActiveGen] = useState<ActiveGenerator>('gallery');
+  const [loadedSpec, setLoadedSpec] = useState<CustomizerSpec | null>(null);
+
+  useEffect(() => {
+    if (!pendingSpec) return;
+    setLoadedSpec(pendingSpec);
+    if (pendingSpec.generator !== 'custom-sign') {
+      setActiveGen(pendingSpec.generator);
+    }
+    onConsumePendingSpec?.();
+  }, [pendingSpec, onConsumePendingSpec]);
 
   if (activeGen !== 'gallery') {
     return (
@@ -114,10 +133,27 @@ export default function LaserGenerators() {
 
           {activeGen === 'name-keychain' && <NameKeychainGenerator />}
           {activeGen === 'sports-tag' && <SportsTagGenerator />}
-          {activeGen === 'christmas-tree' && <ChristmasNameTreeGenerator />}
-          {activeGen === 'crossword-ornament' && <CrosswordOrnamentGenerator />}
+          {activeGen === 'christmas-tree' && (
+            <ChristmasNameTreeGenerator
+              initialParams={loadedSpec?.generator === 'christmas-tree' ? loadedSpec.params : null}
+            />
+          )}
+          {activeGen === 'crossword-ornament' && (
+            <CrosswordOrnamentGenerator
+              initialParams={loadedSpec?.generator === 'crossword-ornament' ? loadedSpec.params : null}
+            />
+          )}
+          {activeGen === 'cow-tag' && (
+            <CowTagGenerator
+              initialParams={loadedSpec?.generator === 'cow-tag' ? loadedSpec.params : null}
+            />
+          )}
           {activeGen === 'grad-sign' && <GradSignGenerator />}
-          {activeGen === 'map-silhouette' && <MapSilhouetteGenerator />}
+          {activeGen === 'map-silhouette' && (
+            <MapSilhouetteGenerator
+              initialParams={loadedSpec?.generator === 'map-silhouette' ? loadedSpec.params : null}
+            />
+          )}
           {activeGen === 'split-monogram' && <SplitMonogramGenerator />}
           {activeGen === 'coaster-set' && <CoasterSetGenerator />}
           {activeGen === 'pet-tag' && <PetTagGenerator />}
@@ -145,7 +181,7 @@ export default function LaserGenerators() {
             </div>
             <h1 className="text-2xl font-bold text-white">One-Click SVG Generators</h1>
             <p className="text-sm text-zinc-400 mt-1">
-              17 parametric craft-fair &amp; custom-order makers that export straight to Adobe Illustrator with exact{' '}
+              18 parametric craft-fair &amp; custom-order makers that export straight to Adobe Illustrator with exact{' '}
               <span className="text-red-400 font-semibold">0.001&quot; Red Cut</span> and{' '}
               <span className="text-zinc-200 font-semibold">Black Engrave</span> layers.
             </p>
@@ -895,6 +931,54 @@ export default function LaserGenerators() {
               </div>
               <p className="text-xs text-zinc-400 leading-relaxed">
                 Engrave any photo (Photo Dither or Potrace B&amp;W Vector) and cut single-line interlocking puzzle pieces with an optional matching tray.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="mt-4 w-full py-2.5 px-3 rounded-xl bg-amber-500 group-hover:bg-amber-400 text-zinc-950 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
+            >
+              Use Generator <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {/* 18. Cow Tag Ornament & Stocking Tag Generator */}
+          <div
+            onClick={() => setActiveGen('cow-tag')}
+            className="group cursor-pointer bg-zinc-900 hover:bg-zinc-900/80 border border-zinc-800 hover:border-amber-500/60 rounded-2xl p-5 flex flex-col justify-between transition-all"
+          >
+            <div>
+              <div className="h-36 rounded-xl bg-zinc-950 border border-zinc-800 mb-4 flex items-center justify-center p-3 overflow-hidden">
+                <svg viewBox="0 0 140 160" className="w-full h-full">
+                  <path
+                    d="M52 24 C52 10 88 10 88 24 L88 38 C88 50 112 52 112 68 L112 138 C112 146 106 150 98 150 L42 150 C34 150 28 146 28 138 L28 68 C28 52 52 50 52 38 Z"
+                    fill="#6b4428"
+                    stroke="#d97706"
+                    strokeWidth="2"
+                  />
+                  <circle cx="70" cy="24" r="5" fill="#09090b" stroke="#d97706" strokeWidth="1.5" />
+                  <text
+                    x="70"
+                    y="102"
+                    textAnchor="middle"
+                    transform="rotate(90 70 102)"
+                    fontSize="24"
+                    fontWeight="700"
+                    fill="#f5e6cf"
+                    fontFamily="Georgia, serif"
+                  >
+                    Brady
+                  </text>
+                </svg>
+              </div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <Tag className="w-4 h-4 text-amber-400" /> Cow Tag Ornaments
+                </h2>
+                <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                  New
+                </span>
+              </div>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Batch farmhouse cow-tag stocking &amp; tree ornaments with boolean-welded 3D vertical script names and separate backer/name cut sheets.
               </p>
             </div>
             <button

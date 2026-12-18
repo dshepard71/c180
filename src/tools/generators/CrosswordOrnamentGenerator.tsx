@@ -9,8 +9,10 @@ import {
 } from 'lucide-react';
 import polygonClipping from 'polygon-clipping';
 import NumericInput from '../../components/NumericInput';
+import HangingHoleSlider from '../../components/HangingHoleSlider';
 import {
   PT_PER_INCH,
+  PT_PER_MM,
   buildC180SheetSvg,
   buildNormalizedTextOutline,
   downloadSvgFile,
@@ -25,6 +27,7 @@ import {
   roundedRectMultiPolygon,
 } from '../../lib/booleanSvg';
 import { solveCrosswordLayout } from '../../lib/crosswordSolver';
+import type { CustomizerSpec } from '../../types/business';
 
 const DEFAULT_NAMES = `BRITNEY
 AMBER
@@ -40,7 +43,13 @@ const CAPTION_FONTS = [
   { id: 'bundled:great-vibes', label: 'Great Vibes', family: 'GenGreatVibes' },
 ];
 
-export default function CrosswordOrnamentGenerator() {
+type CrosswordInitialParams = Extract<CustomizerSpec, { generator: 'crossword-ornament' }>['params'];
+
+interface CrosswordOrnamentGeneratorProps {
+  initialParams?: CrosswordInitialParams | null;
+}
+
+export default function CrosswordOrnamentGenerator({ initialParams }: CrosswordOrnamentGeneratorProps) {
   const [namesText, setNamesText] = useState<string>(DEFAULT_NAMES);
   const [layoutSeed, setLayoutSeed] = useState<number>(1);
   const [caption, setCaption] = useState<string>('Besties');
@@ -51,6 +60,7 @@ export default function CrosswordOrnamentGenerator() {
   const [cornerRoundnessPct, setCornerRoundnessPct] = useState<number>(100); // 100 = Circle, 18 = Rounded Square
   const [showPoints, setShowPoints] = useState<boolean>(true);
   const [includeLoop, setIncludeLoop] = useState<boolean>(true);
+  const [holeDiameterMm, setHoleDiameterMm] = useState<number>(3);
   const [layerMode, setLayerMode] = useState<'2-layer' | '1-layer'>('2-layer');
   const [previewStyle, setPreviewStyle] = useState<'assembled' | 'sheet'>('assembled');
 
@@ -64,6 +74,19 @@ export default function CrosswordOrnamentGenerator() {
   useEffect(() => {
     preloadAllBundledFonts();
   }, []);
+
+  useEffect(() => {
+    if (!initialParams) return;
+    setNamesText(initialParams.namesText);
+    setLayoutSeed(initialParams.layoutSeed);
+    setCaption(initialParams.caption);
+    setYearText(initialParams.yearText);
+    setCaptionFontId(initialParams.captionFontId);
+    setSizeIn(initialParams.sizeIn);
+    setCornerRoundnessPct(initialParams.cornerRoundnessPct);
+    setShowPoints(initialParams.showPoints);
+    setLayerMode(initialParams.layerMode);
+  }, [initialParams]);
 
   const namesList = useMemo(
     () =>
@@ -103,13 +126,15 @@ export default function CrosswordOrnamentGenerator() {
         const innerCornerR = Math.max(0, cornerR - rimW);
 
         // Top hanging loop geometry (welded onto top center of ornament)
-        const loopOuterR = includeLoop ? D * 0.072 : 0;
-        const loopHoleR = includeLoop ? D * 0.032 : 0;
-        const topExtra = includeLoop ? loopOuterR * 1.45 : 0;
+        const wallPt = 2.75 * PT_PER_MM;
+        const loopHoleR = includeLoop ? holeDiameterMm * 0.5 * PT_PER_MM : 0;
+        const loopOuterR = includeLoop ? loopHoleR + wallPt : 0;
+        const embedPt = includeLoop ? Math.min(rimW * 0.35, wallPt * 0.5) : 0;
+        const topExtra = includeLoop ? Math.max(0, loopOuterR + loopHoleR - embedPt) : 0;
 
         const cx = D * 0.5;
         const cy = topExtra + D * 0.5;
-        const loopCy = topExtra + loopOuterR * 0.25;
+        const loopCy = includeLoop ? loopOuterR : 0;
 
         // Outer ornament silhouette (frame + welded top loop)
         const baseOuter = roundedRectMultiPolygon(0, topExtra, D, D, cornerR, 20);
@@ -366,6 +391,7 @@ export default function CrosswordOrnamentGenerator() {
     cornerRoundnessPct,
     showPoints,
     includeLoop,
+    holeDiameterMm,
     layerMode,
   ]);
 
@@ -470,7 +496,7 @@ export default function CrosswordOrnamentGenerator() {
                 className="w-full text-center rounded-lg bg-zinc-950 border border-zinc-700 py-1.5 text-sm font-semibold text-zinc-100"
               />
             </div>
-            <div className="flex flex-col justify-end gap-1.5">
+            <div className="flex flex-col justify-end gap-1.5 pb-1.5">
               <label className="inline-flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
                 <input
                   type="checkbox"
@@ -480,16 +506,17 @@ export default function CrosswordOrnamentGenerator() {
                 />
                 Scrabble Numbers
               </label>
-              <label className="inline-flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={includeLoop}
-                  onChange={(e) => setIncludeLoop(e.target.checked)}
-                  className="accent-amber-500"
-                />
-                Top Hanging Loop
-              </label>
             </div>
+          </div>
+
+          <div className="pt-1">
+            <HangingHoleSlider
+              enabled={includeLoop}
+              onEnabledChange={setIncludeLoop}
+              holeDiameterMm={holeDiameterMm}
+              onHoleDiameterMmChange={setHoleDiameterMm}
+              checkboxLabel="Top Hanging Loop"
+            />
           </div>
         </div>
 

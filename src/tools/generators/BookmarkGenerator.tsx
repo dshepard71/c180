@@ -7,8 +7,10 @@ import {
   Loader2,
 } from 'lucide-react';
 import NumericInput from '../../components/NumericInput';
+import HangingHoleSlider from '../../components/HangingHoleSlider';
 import {
   PT_PER_INCH,
+  PT_PER_MM,
   buildC180SheetSvg,
   buildNormalizedTextOutline,
   downloadSvgFile,
@@ -50,6 +52,7 @@ export default function BookmarkGenerator() {
   const [heightIn, setHeightIn] = useState<number>(6.0);
   const [includeBorder, setIncludeBorder] = useState<boolean>(true);
   const [includeTasselHole, setIncludeTasselHole] = useState<boolean>(true);
+  const [holeDiameterMm, setHoleDiameterMm] = useState<number>(5);
   const [previewStyle, setPreviewStyle] = useState<'wood' | 'vectors'>('wood');
 
   const [generating, setGenerating] = useState<boolean>(false);
@@ -73,10 +76,12 @@ export default function BookmarkGenerator() {
         const W = Math.max(1.25, Math.min(3.0, widthIn)) * PT_PER_INCH;
         const H = Math.max(4.0, Math.min(9.0, heightIn)) * PT_PER_INCH;
         const rx = W * 0.16;
+        const inset = W * 0.08;
 
+        const holeR = holeDiameterMm * 0.5 * PT_PER_MM;
+        const minHoleCy = (includeBorder ? inset : 0) + holeR + 4 * PT_PER_MM;
         const holeCx = W * 0.5;
-        const holeCy = W * 0.24;
-        const holeR = 7.5; // ~5.3mm tassel hole
+        const holeCy = Math.max(W * 0.24, minHoleCy);
 
         const cutParts: string[] = [
           `<rect x="0" y="0" width="${W.toFixed(2)}" height="${H.toFixed(2)}" rx="${rx.toFixed(
@@ -90,7 +95,6 @@ export default function BookmarkGenerator() {
         }
 
         const engraveParts: string[] = [];
-        const inset = W * 0.08;
         if (includeBorder) {
           engraveParts.push(
             `<rect x="${inset.toFixed(2)}" y="${inset.toFixed(2)}" width="${(
@@ -178,7 +182,7 @@ export default function BookmarkGenerator() {
     }, 150);
 
     return () => window.clearTimeout(timer);
-  }, [text, fontId, motif, widthIn, heightIn, includeBorder, includeTasselHole]);
+  }, [text, fontId, motif, widthIn, heightIn, includeBorder, includeTasselHole, holeDiameterMm]);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-4 items-start">
@@ -286,15 +290,13 @@ export default function BookmarkGenerator() {
             />
             Engraved inner border
           </label>
-          <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={includeTasselHole}
-              onChange={(e) => setIncludeTasselHole(e.target.checked)}
-              className="accent-amber-500"
-            />
-            Top tassel hole
-          </label>
+          <HangingHoleSlider
+            enabled={includeTasselHole}
+            onEnabledChange={setIncludeTasselHole}
+            holeDiameterMm={holeDiameterMm}
+            onHoleDiameterMmChange={setHoleDiameterMm}
+            checkboxLabel="Top Tassel Hole"
+          />
         </div>
 
         <button

@@ -11,6 +11,32 @@ service cloud.firestore {
       allow write: if isOwner();
     }
 
+    // Public read-only Customer Reviews strip
+    match /reviews/{docId} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    // Public customer Review submissions (write-only for visitors; owner approves before publishing to /reviews)
+    match /pendingReviews/{docId} {
+      allow create: if request.resource.data.keys().hasOnly([
+          'id', 'author', 'location', 'rating', 'quote', 'itemName', 'source', 'date', 'photoDataUrl'
+        ])
+        && request.resource.data.author is string
+        && request.resource.data.author.size() > 0
+        && request.resource.data.author.size() <= 80
+        && request.resource.data.quote is string
+        && request.resource.data.quote.size() >= 5
+        && request.resource.data.quote.size() <= 1000
+        && request.resource.data.rating is number
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && (!('photoDataUrl' in request.resource.data)
+          || (request.resource.data.photoDataUrl is string
+            && request.resource.data.photoDataUrl.size() <= 450000));
+      allow read, update, delete: if isOwner();
+    }
+
     // Public read-only Upcoming Craft Fairs & Markets (sanitized — no booth fees)
     match /publicEvents/{docId} {
       allow read: if true;
@@ -26,12 +52,19 @@ service cloud.firestore {
 
     // Public customer Quote Request submissions (write-only for visitors; only owner can read/manage)
     match /quoteRequests/{docId} {
-      allow create: if request.resource.data.customerName is string
+      allow create: if request.resource.data.keys().hasOnly([
+          'id', 'createdAt', 'customerName', 'contact', 'projectType', 'dimensions',
+          'details', 'deliveryPreference', 'neededBy', 'referenceItem', 'photoDataUrl', 'customizerSpec'
+        ])
+        && request.resource.data.customerName is string
         && request.resource.data.customerName.size() > 0
         && request.resource.data.customerName.size() <= 120
         && request.resource.data.contact is string
         && request.resource.data.contact.size() > 0
-        && request.resource.data.contact.size() <= 160;
+        && request.resource.data.contact.size() <= 160
+        && (!('photoDataUrl' in request.resource.data)
+          || (request.resource.data.photoDataUrl is string
+            && request.resource.data.photoDataUrl.size() <= 550000));
       allow read, update, delete: if isOwner();
     }
 

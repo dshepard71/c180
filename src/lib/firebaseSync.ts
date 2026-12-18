@@ -18,7 +18,13 @@ import {
   writeBatch,
   increment,
 } from 'firebase/firestore';
-import { EMPTY_BUSINESS_DATA, type BusinessData, type PortfolioItem, type QuoteRequest } from '../types/business';
+import {
+  EMPTY_BUSINESS_DATA,
+  type BusinessData,
+  type CustomerReview,
+  type PortfolioItem,
+  type QuoteRequest,
+} from '../types/business';
 import type { ShopOrder } from '../types/shop';
 
 export const ALLOWED_OWNER_EMAIL = 'djdshep@gmail.com';
@@ -70,7 +76,7 @@ export async function loadAllFromFirestore(): Promise<{
   orders: ShopOrder[];
   isEmptyCloud: boolean;
 }> {
-  const [settingsSnap, eventsSnap, salesSnap, expSnap, miSnap, astSnap, portSnap, ordSnap] = await Promise.all([
+  const [settingsSnap, eventsSnap, salesSnap, expSnap, miSnap, astSnap, portSnap, ordSnap, revSnap] = await Promise.all([
     getDoc(doc(db, 'settings', 'config')),
     getDocs(collection(db, 'events')),
     getDocs(collection(db, 'sales')),
@@ -79,6 +85,7 @@ export async function loadAllFromFirestore(): Promise<{
     getDocs(collection(db, 'assets')),
     getDocs(collection(db, 'portfolio')),
     getDocs(collection(db, 'orders')),
+    getDocs(collection(db, 'reviews')).catch(() => null),
   ]);
 
   const events = eventsSnap.docs.map((d) => d.data() as BusinessData['events'][number]);
@@ -88,12 +95,14 @@ export async function loadAllFromFirestore(): Promise<{
   const assets = astSnap.docs.map((d) => d.data() as BusinessData['assets'][number]);
   const portfolio = portSnap.docs.map((d) => d.data() as BusinessData['portfolio'][number]);
   const orders = ordSnap.docs.map((d) => d.data() as ShopOrder);
+  const reviews = revSnap ? revSnap.docs.map((d) => d.data() as CustomerReview) : [];
 
   events.sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
   sales.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   expenses.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   mileage.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   orders.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  reviews.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
   const isEmptyCloud =
     !settingsSnap.exists() &&
@@ -103,7 +112,8 @@ export async function loadAllFromFirestore(): Promise<{
     mileage.length === 0 &&
     assets.length === 0 &&
     portfolio.length === 0 &&
-    orders.length === 0;
+    orders.length === 0 &&
+    reviews.length === 0;
 
   const cfg = settingsSnap.exists() ? (settingsSnap.data() as Partial<BusinessData>) : {};
 
@@ -120,6 +130,7 @@ export async function loadAllFromFirestore(): Promise<{
       mileage,
       assets,
       portfolio,
+      reviews,
     },
     orders,
   };
@@ -191,6 +202,7 @@ export async function syncStateToFirestore(
     mileage: [],
     assets: [],
     portfolio: [],
+    reviews: [],
   };
 
   // Sync settings doc if venues, quickSales, or mileageRate changed
@@ -223,6 +235,7 @@ export async function syncStateToFirestore(
     syncCollection('mileage', basePrev.mileage, nextBusiness.mileage),
     syncCollection('assets', basePrev.assets, nextBusiness.assets),
     syncCollection('portfolio', basePrev.portfolio, nextBusiness.portfolio),
+    syncCollection('reviews', basePrev.reviews ?? [], nextBusiness.reviews ?? []),
     syncCollection('orders', prevOrders ?? [], nextOrders),
   ]);
 }
@@ -264,6 +277,48 @@ export async function loadPublicPortfolio(): Promise<PortfolioItem[]> {
   } catch {
     return [];
   }
+}
+
+/**
+ * Public storefront: load read-only Customer Reviews from Firestore.
+ */
+export async function loadPublicReviews(): Promise<CustomerReview[]> {
+  try {
+    const snap = await getDocs(collection(db, 'reviews'));
+    const list = snap.docs.map((d) => d.data() as CustomerReview);
+    list.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Public storefront: submit a moderated customer review into `pendingReviews`.
+ */
+export async function submitPublicReview(review: CustomerReview): Promise<void> {
+  await setDoc(doc(db, 'pendingReviews', review.id), cleanForFirestore(review));
+}
+
+/**
+ * Owner-only: load pending customer review submissions awaiting approval.
+ */
+export async function loadPendingReviews(): Promise<CustomerReview[]> {
+  try {
+    const snap = await getDocs(collection(db, 'pendingReviews'));
+    const list = snap.docs.map((d) => d.data() as CustomerReview);
+    list.sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.id.localeCompare(a.id));
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Owner-only: delete a pending review after approving or dismissing it.
+ */
+export async function deletePendingReview(id: string): Promise<void> {
+  await deleteDoc(doc(db, 'pendingReviews', id));
 }
 
 /**

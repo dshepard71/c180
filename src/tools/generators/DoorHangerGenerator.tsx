@@ -7,8 +7,10 @@ import {
   Loader2,
 } from 'lucide-react';
 import NumericInput from '../../components/NumericInput';
+import HangingHoleSlider from '../../components/HangingHoleSlider';
 import {
   PT_PER_INCH,
+  PT_PER_MM,
   buildC180SheetSvg,
   buildNormalizedTextOutline,
   downloadSvgFile,
@@ -17,13 +19,13 @@ import {
   type GeneratedLaserItem,
   type PackedSheetResult,
 } from '../../lib/generatorEngine';
-
 export default function DoorHangerGenerator() {
   const [mainScript, setMainScript] = useState<string>('Welcome');
   const [subLine, setSubLine] = useState<string>('THE SHEPARD FAMILY');
   const [scriptFontId, setScriptFontId] = useState<string>('bundled:lobster');
   const [diameterIn, setDiameterIn] = useState<number>(11.0);
   const [includeHangingHoles, setIncludeHangingHoles] = useState<boolean>(true);
+  const [holeDiameterMm, setHoleDiameterMm] = useState<number>(5);
   const [layerMode, setLayerMode] = useState<'2-layer' | '1-layer'>('2-layer');
   const [previewStyle, setPreviewStyle] = useState<'assembled' | 'sheet'>('assembled');
 
@@ -54,8 +56,9 @@ export default function DoorHangerGenerator() {
         const cy = R;
 
         // Top twin twine hanging holes at +/- 22 deg from top
-        const holeR = 7.5;
-        const holeRingR = R * 0.87;
+        const holeR = holeDiameterMm * 0.5 * PT_PER_MM;
+        const maxSafeRingR = R - holeR - 4 * PT_PER_MM;
+        const holeRingR = Math.min(R * 0.87, maxSafeRingR);
         const a1 = -Math.PI / 2 - 0.34;
         const a2 = -Math.PI / 2 + 0.34;
         const h1x = cx + Math.cos(a1) * holeRingR;
@@ -187,7 +190,7 @@ export default function DoorHangerGenerator() {
     }, 150);
 
     return () => window.clearTimeout(timer);
-  }, [mainScript, subLine, scriptFontId, diameterIn, includeHangingHoles, layerMode]);
+  }, [mainScript, subLine, scriptFontId, diameterIn, includeHangingHoles, holeDiameterMm, layerMode]);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-4 items-start">
@@ -289,15 +292,13 @@ export default function DoorHangerGenerator() {
           />
         </div>
 
-        <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={includeHangingHoles}
-            onChange={(e) => setIncludeHangingHoles(e.target.checked)}
-            className="accent-amber-500"
-          />
-          Include twin top twine hanging holes
-        </label>
+        <HangingHoleSlider
+          enabled={includeHangingHoles}
+          onEnabledChange={setIncludeHangingHoles}
+          holeDiameterMm={holeDiameterMm}
+          onHoleDiameterMmChange={setHoleDiameterMm}
+          checkboxLabel="Twin Top Twine Hanging Holes"
+        />
 
         <button
           type="button"

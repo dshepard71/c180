@@ -14,6 +14,7 @@ import {
   Upload,
 } from 'lucide-react';
 import NumericInput from '../../components/NumericInput';
+import HangingHoleSlider from '../../components/HangingHoleSlider';
 import {
   BUNDLED_GENERATOR_FONTS,
   PT_PER_MM,
@@ -24,7 +25,6 @@ import {
   preloadAllBundledFonts,
   resolveGeneratorFont,
   type GeneratedLaserItem,
-  type HoopSize,
   type PackedSheetResult,
 } from '../../lib/generatorEngine';
 import { SPORT_ICONS, getSportIcon, type SportId } from '../../lib/sportsIcons';
@@ -57,7 +57,8 @@ export default function SportsTagGenerator() {
   const [nameOffsetYMm, setNameOffsetYMm] = useState<number>(0);
   const [letterSpacingPt, setLetterSpacingPt] = useState<number>(0);
 
-  const [hoopSize, setHoopSize] = useState<HoopSize>('small');
+  const [includeHoop, setIncludeHoop] = useState<boolean>(true);
+  const [holeDiameterMm, setHoleDiameterMm] = useState<number>(4);
   const [hoopNudgeXMm, setHoopNudgeXMm] = useState<number>(0);
   const [hoopNudgeYMm, setHoopNudgeYMm] = useState<number>(0);
 
@@ -164,7 +165,8 @@ export default function SportsTagGenerator() {
             artHeightPt,
             silhouetteSvgInner: silhouetteCombined,
             offsetMm,
-            hoopSize,
+            hoopSize: includeHoop ? 'large' : 'none',
+            hoopHoleDiameterMm: includeHoop ? holeDiameterMm : undefined,
             hoopNudgeXMm,
             hoopNudgeYMm,
           });
@@ -215,7 +217,8 @@ export default function SportsTagGenerator() {
     nameGapMm,
     nameOffsetYMm,
     letterSpacingPt,
-    hoopSize,
+    includeHoop,
+    holeDiameterMm,
     hoopNudgeXMm,
     hoopNudgeYMm,
   ]);
@@ -553,26 +556,14 @@ export default function SportsTagGenerator() {
 
         {/* Hanging Hoop */}
         <div>
-          <label className="block text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
-            Hanging Hoop
-          </label>
-          <div className="grid grid-cols-3 gap-1.5">
-            {(['none', 'small', 'large'] as const).map((sz) => (
-              <button
-                key={sz}
-                type="button"
-                onClick={() => setHoopSize(sz)}
-                className={`py-1.5 rounded-lg text-xs font-semibold capitalize border transition-colors ${
-                  hoopSize === sz
-                    ? 'bg-amber-500/20 border-amber-500 text-amber-300'
-                    : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                {sz}
-              </button>
-            ))}
-          </div>
-          {hoopSize !== 'none' && (
+          <HangingHoleSlider
+            enabled={includeHoop}
+            onEnabledChange={setIncludeHoop}
+            holeDiameterMm={holeDiameterMm}
+            onHoleDiameterMmChange={setHoleDiameterMm}
+            checkboxLabel="Hanging Hoop"
+          />
+          {includeHoop && (
             <div className="grid grid-cols-2 gap-2 mt-2">
               <div className="flex items-center gap-1">
                 <button

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { Suspense, useState, useEffect, useMemo } from 'react';
 import {
   Sparkles,
   Hammer,
@@ -13,28 +13,102 @@ import {
   Loader2,
   Trees,
   Calendar,
+  CalendarPlus,
   Clock,
   Mail,
   MessageSquare,
   FileCheck2,
   PackageCheck,
   ExternalLink,
+  Star,
+  Navigation,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
-import type { PortfolioItem, QuoteRequest, ShopEvent } from '../types/business';
+import type {
+  CustomerReview,
+  CustomizerSpec,
+  PortfolioItem,
+  QuoteRequest,
+  ShopEvent,
+} from '../types/business';
 import {
   loadPublicEvents,
   loadPublicPortfolio,
+  loadPublicReviews,
   recordPublicSiteVisit,
   submitPublicQuoteRequest,
+  submitPublicReview,
   type PublicEventInfo,
 } from '../lib/firebaseSync';
 import { compressPhotoToDataUrl } from '../lib/imageCompress';
+import type { AppliedCustomizerDesign } from '../components/PublicCustomizer';
+
+const PublicCustomizer = React.lazy(() => import('../components/PublicCustomizer'));
+
+function formatEventDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((iso || '').trim());
+  if (!m) return iso;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function formatEventTime(t: string): string {
+  const m = /^(\d{1,2}):(\d{2})$/.exec((t || '').trim());
+  if (!m) return t;
+  const h = Number(m[1]);
+  const min = m[2];
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${min} ${suffix}`;
+}
+
+function downloadEventIcs(ev: PublicEventInfo): void {
+  const cleanDate = (d: string) => (d || '').replace(/-/g, '');
+  const startD = cleanDate(ev.startDate);
+  if (!startD) return;
+  const endD = cleanDate(ev.endDate || ev.startDate);
+  const toHhMm = (t: string, fallback: string) => {
+    const m = /^(\d{1,2}):(\d{2})$/.exec((t || '').trim());
+    if (!m) return fallback;
+    return `${m[1].padStart(2, '0')}${m[2]}00`;
+  };
+  const dtStart = ev.startTime ? `${startD}T${toHhMm(ev.startTime, '090000')}` : startD;
+  const dtEnd = ev.endTime ? `${endD}T${toHhMm(ev.endTime, '170000')}` : endD;
+  const ics = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Sheps Custom Woodworks//Storefront//EN',
+    'BEGIN:VEVENT',
+    `UID:${ev.id}@shepscw.web.app`,
+    ev.startTime ? `DTSTART:${dtStart}` : `DTSTART;VALUE=DATE:${dtStart}`,
+    ev.endTime ? `DTEND:${dtEnd}` : `DTEND;VALUE=DATE:${dtEnd}`,
+    `SUMMARY:${ev.name} — Shep's Custom Woodworks`,
+    ev.location ? `LOCATION:${ev.location}` : '',
+    "DESCRIPTION:Stop by the Shep's Custom Woodworks booth!",
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ]
+    .filter(Boolean)
+    .join('\r\n');
+  const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${ev.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.ics`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
 
 interface PublicStorefrontProps {
   /** Optional portfolio passed directly when owner previews the public site while signed in */
   previewPortfolio?: PortfolioItem[];
   /** Optional events passed directly when owner previews the public site while signed in */
   previewEvents?: ShopEvent[];
+  /** Optional reviews passed directly when owner previews the public site while signed in */
+  previewReviews?: CustomerReview[];
   /** True when the owner is previewing the storefront while already signed in */
   isOwnerPreview?: boolean;
   onOwnerSignIn: () => void;
@@ -75,6 +149,7 @@ const GTM_CONTAINER_ID = 'GTM-TB9XDWZ3';
 export default function PublicStorefront({
   previewPortfolio,
   previewEvents,
+  previewReviews,
   isOwnerPreview = false,
   onOwnerSignIn,
   onExitOwnerPreview,
@@ -82,6 +157,7 @@ export default function PublicStorefront({
   onQuoteSubmittedLocal,
 }: PublicStorefrontProps) {
   const [portfolio, setPortfolio] = useState<PortfolioItem[]>(previewPortfolio ?? []);
+  const [reviews, setReviews] = useState<CustomerReview[]>(previewReviews ?? []);
   const [publicEvents, setPublicEvents] = useState<PublicEventInfo[]>(() =>
     (previewEvents ?? [])
       .filter((ev) => ev.name && !/custom\s*order/i.test(ev.name))
@@ -99,7 +175,24 @@ export default function PublicStorefront({
   const [loadingPortfolio, setLoadingPortfolio] = useState<boolean>(!previewPortfolio);
   const [activeCategory, setActiveCategory] = useState<string>('All');
   const [onlyAvailable, setOnlyAvailable] = useState<boolean>(false);
+  const [showAllPortfolio, setShowAllPortfolio] = useState<boolean>(false);
+  const [portfolioPage, setPortfolioPage] = useState<number>(0);
+  const [portfolioPaused, setPortfolioPaused] = useState<boolean>(false);
   const [lightboxItem, setLightboxItem] = useState<PortfolioItem | null>(null);
+  const [reviewLightboxPhoto, setReviewLightboxPhoto] = useState<{ url: string; caption: string } | null>(null);
+
+  // Public Leave-a-Review Form State
+  const [reviewFormOpen, setReviewFormOpen] = useState(false);
+  const [pubRevAuthor, setPubRevAuthor] = useState('');
+  const [pubRevLocation, setPubRevLocation] = useState('');
+  const [pubRevItemName, setPubRevItemName] = useState('');
+  const [pubRevQuote, setPubRevQuote] = useState('');
+  const [pubRevRating, setPubRevRating] = useState<number>(5);
+  const [pubRevPhoto, setPubRevPhoto] = useState<string | undefined>(undefined);
+  const [pubRevSubmitting, setPubRevSubmitting] = useState(false);
+  const [pubRevSubmitted, setPubRevSubmitted] = useState(false);
+  const [pubRevError, setPubRevError] = useState<string | null>(null);
+  const [pubRevDragActive, setPubRevDragActive] = useState(false);
 
   // Quote Request Form State
   const [customerName, setCustomerName] = useState('');
@@ -108,8 +201,14 @@ export default function PublicStorefront({
   const [dimensions, setDimensions] = useState('');
   const [deliveryPreference, setDeliveryPreference] = useState(DELIVERY_OPTIONS[0]);
   const [details, setDetails] = useState('');
+  const [neededBy, setNeededBy] = useState('');
   const [referenceItem, setReferenceItem] = useState('');
   const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(undefined);
+  const [customizerSpec, setCustomizerSpec] = useState<CustomizerSpec | undefined>(undefined);
+  const [customizerOpen, setCustomizerOpen] = useState(false);
+  const [customizerTab, setCustomizerTab] = useState<
+    'christmas-tree' | 'crossword-ornament' | 'cow-tag' | 'map-silhouette' | 'custom-sign'
+  >('christmas-tree');
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
@@ -190,6 +289,20 @@ export default function PublicStorefront({
     };
   }, [previewEvents]);
 
+  useEffect(() => {
+    if (previewReviews) {
+      setReviews(previewReviews);
+      return;
+    }
+    let active = true;
+    loadPublicReviews().then((list) => {
+      if (active) setReviews(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, [previewReviews]);
+
   const upcomingEvents = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10);
     return publicEvents
@@ -218,6 +331,36 @@ export default function PublicStorefront({
       return true;
     });
   }, [portfolio, activeCategory, onlyAvailable]);
+
+  const PORTFOLIO_PAGE_SIZE = 6;
+  const totalPortfolioPages = Math.max(1, Math.ceil(filteredPortfolio.length / PORTFOLIO_PAGE_SIZE));
+
+  useEffect(() => {
+    setPortfolioPage(0);
+    setShowAllPortfolio(false);
+  }, [activeCategory, onlyAvailable]);
+
+  useEffect(() => {
+    if (showAllPortfolio || totalPortfolioPages <= 1 || portfolioPaused || lightboxItem || customizerOpen) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setPortfolioPage((p) => (p + 1) % totalPortfolioPages);
+    }, 7000);
+    return () => window.clearInterval(timer);
+  }, [showAllPortfolio, totalPortfolioPages, portfolioPaused, lightboxItem, customizerOpen]);
+
+  const visiblePortfolio = useMemo(() => {
+    if (showAllPortfolio || filteredPortfolio.length <= PORTFOLIO_PAGE_SIZE) {
+      return filteredPortfolio;
+    }
+    const start = (portfolioPage * PORTFOLIO_PAGE_SIZE) % filteredPortfolio.length;
+    const result: PortfolioItem[] = [];
+    for (let i = 0; i < PORTFOLIO_PAGE_SIZE; i++) {
+      result.push(filteredPortfolio[(start + i) % filteredPortfolio.length]);
+    }
+    return result;
+  }, [filteredPortfolio, showAllPortfolio, portfolioPage]);
 
   const handleRequestSimilar = (item: PortfolioItem) => {
     setReferenceItem(item.itemName);
@@ -248,8 +391,10 @@ export default function PublicStorefront({
       dimensions: dimensions.trim(),
       details: details.trim(),
       deliveryPreference,
+      ...(neededBy ? { neededBy } : {}),
       ...(referenceItem.trim() ? { referenceItem: referenceItem.trim() } : {}),
       ...(photoDataUrl ? { photoDataUrl } : {}),
+      ...(customizerSpec ? { customizerSpec } : {}),
     };
     try {
       await submitPublicQuoteRequest(req);
@@ -265,9 +410,11 @@ export default function PublicStorefront({
             projectType: req.projectType,
             dimensions: req.dimensions,
             deliveryPreference: req.deliveryPreference,
+            neededBy: req.neededBy || '',
             referenceItem: req.referenceItem || '',
             details: req.details,
             hasPhoto: Boolean(req.photoDataUrl),
+            hasCustomizerDesign: Boolean(req.customizerSpec),
           }),
         }).catch(() => {
           // Firestore already saved the request; ignore webhook network errors
@@ -279,8 +426,10 @@ export default function PublicStorefront({
       setContact('');
       setDimensions('');
       setDetails('');
+      setNeededBy('');
       setReferenceItem('');
       setPhotoDataUrl(undefined);
+      setCustomizerSpec(undefined);
     } catch (err) {
       setSubmitError(
         err instanceof Error
@@ -289,6 +438,86 @@ export default function PublicStorefront({
       );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handlePublicReviewPhotoFile = async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setPubRevError('Please select an image file (JPG, PNG, or WEBP).');
+      return;
+    }
+    try {
+      setPubRevError(null);
+      const dataUrl = await compressPhotoToDataUrl(file);
+      setPubRevPhoto(dataUrl);
+    } catch {
+      setPubRevError('Could not process that photo. Please try a different image.');
+    }
+  };
+
+  const handleSubmitPublicReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const author = pubRevAuthor.trim();
+    const quote = pubRevQuote.trim();
+    if (!author) {
+      setPubRevError('Please enter your name.');
+      return;
+    }
+    if (quote.length < 5) {
+      setPubRevError('Please write a short review (at least 5 characters).');
+      return;
+    }
+    setPubRevSubmitting(true);
+    setPubRevError(null);
+    const review: CustomerReview = {
+      id: `rev-pub-${Date.now()}`,
+      author,
+      location: pubRevLocation.trim() || undefined,
+      rating: Math.max(1, Math.min(5, pubRevRating)),
+      quote,
+      itemName: pubRevItemName.trim() || undefined,
+      source: 'Website',
+      date: new Date().toISOString().slice(0, 10),
+      ...(pubRevPhoto ? { photoDataUrl: pubRevPhoto } : {}),
+    };
+    try {
+      await submitPublicReview(review);
+      if (APPS_SCRIPT_QUOTE_WEBHOOK_URL) {
+        fetch(APPS_SCRIPT_QUOTE_WEBHOOK_URL, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            type: 'review',
+            customerName: `${review.author}${review.location ? ` (${review.location})` : ''}`,
+            contact: 'Website Review — Pending Approval',
+            projectType: `★ ${review.rating}/5 New Website Review${review.itemName ? ` — ${review.itemName}` : ''}`,
+            dimensions: review.date || '',
+            deliveryPreference: 'Open Shop Hub → Business → Reviews to Approve & Publish',
+            neededBy: '',
+            referenceItem: review.itemName || '',
+            details: `"${review.quote}"${review.photoDataUrl ? '\n\n(Includes a customer photo!)' : ''}`,
+            hasPhoto: Boolean(review.photoDataUrl),
+          }),
+        }).catch(() => {
+          // Firestore already saved the pending review; ignore webhook network errors
+        });
+      }
+      setPubRevAuthor('');
+      setPubRevLocation('');
+      setPubRevItemName('');
+      setPubRevQuote('');
+      setPubRevRating(5);
+      setPubRevPhoto(undefined);
+      setPubRevSubmitted(true);
+    } catch (err) {
+      setPubRevError(
+        err instanceof Error
+          ? `Could not send review yet (${err.message}). If testing before deploying Firestore rules, deploy firestore.rules or sign in as owner.`
+          : 'Could not submit review. Please try again.'
+      );
+    } finally {
+      setPubRevSubmitting(false);
     }
   };
 
@@ -351,6 +580,14 @@ export default function PublicStorefront({
                 Markets
               </a>
             )}
+            {reviews.length > 0 && (
+              <a
+                href="#reviews"
+                className="hidden sm:inline-block px-3 py-1.5 rounded-lg text-[#5B4333] hover:text-[#2B1E16] hover:bg-[#EFE6D6] transition-colors"
+              >
+                Reviews
+              </a>
+            )}
             <a
               href="https://www.facebook.com/shepscw"
               target="_blank"
@@ -397,9 +634,20 @@ export default function PublicStorefront({
               bowls, and heirloom furniture — every piece is made to order in our Brownfield, Maine woodshop.
             </p>
             <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomizerTab('christmas-tree');
+                  setCustomizerOpen(true);
+                }}
+                className="px-5 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1F140E] font-bold text-sm shadow-lg shadow-black/25 transition-colors inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4" />
+                Try Live Customizer
+              </button>
               <a
                 href="#quote-section"
-                className="px-5 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1F140E] font-bold text-sm shadow-lg shadow-black/25 transition-colors"
+                className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold text-sm transition-colors"
               >
                 Request a Free Quote
               </a>
@@ -501,76 +749,147 @@ export default function PublicStorefront({
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {filteredPortfolio.map((item) => (
-              <article
-                key={item.id}
-                className="rounded-2xl bg-[#FFFDF8] border border-[#E5D8C5] overflow-hidden shadow-xs hover:shadow-md hover:border-[#C9A882] transition-all flex flex-col"
-              >
-                {item.photoDataUrl ? (
-                  <button
-                    type="button"
-                    onClick={() => setLightboxItem(item)}
-                    className="aspect-[4/3] w-full bg-[#EFE6D6] overflow-hidden relative group cursor-pointer"
-                  >
-                    <img
-                      src={item.photoDataUrl}
-                      alt={item.itemName}
-                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                    />
-                  </button>
-                ) : (
-                  <div className="aspect-[4/3] w-full bg-[#EFE6D6] flex items-center justify-center text-[#A9927D]">
-                    <ImageIcon className="w-10 h-10" />
-                  </div>
-                )}
+          <div
+            onMouseEnter={() => setPortfolioPaused(true)}
+            onMouseLeave={() => setPortfolioPaused(false)}
+            className="space-y-5"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {visiblePortfolio.map((item) => (
+                <article
+                  key={item.id}
+                  className="rounded-2xl bg-[#FFFDF8] border border-[#E5D8C5] overflow-hidden shadow-xs hover:shadow-md hover:border-[#C9A882] transition-all flex flex-col"
+                >
+                  {item.photoDataUrl ? (
+                    <button
+                      type="button"
+                      onClick={() => setLightboxItem(item)}
+                      className="aspect-[4/3] w-full bg-[#EFE6D6] overflow-hidden relative group cursor-pointer"
+                    >
+                      <img
+                        src={item.photoDataUrl}
+                        alt={item.itemName}
+                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                      />
+                    </button>
+                  ) : (
+                    <div className="aspect-[4/3] w-full bg-[#EFE6D6] flex items-center justify-center text-[#A9927D]">
+                      <ImageIcon className="w-10 h-10" />
+                    </div>
+                  )}
 
-                <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#F3E8D6] text-[#8A4212]">
-                          {item.category || 'Custom'}
-                        </span>
-                        {item.availability === 'available' && (
-                          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
-                            Available Now
+                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#F3E8D6] text-[#8A4212]">
+                            {item.category || 'Custom'}
                           </span>
-                        )}
-                        {item.availability === 'sold' && (
-                          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#EFE6D6] text-[#8A7562]">
-                            Sold
+                          {item.availability === 'available' && (
+                            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                              Available Now
+                            </span>
+                          )}
+                          {item.availability === 'sold' && (
+                            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#EFE6D6] text-[#8A7562]">
+                              Sold
+                            </span>
+                          )}
+                        </div>
+                        {item.startingPrice > 0 && (
+                          <span className="text-xs font-bold text-[#2B1E16] font-mono shrink-0">
+                            {item.availability === 'available'
+                              ? `$${item.startingPrice.toFixed(0)}`
+                              : `From $${item.startingPrice.toFixed(0)}`}
                           </span>
                         )}
                       </div>
-                      {item.startingPrice > 0 && (
-                        <span className="text-xs font-bold text-[#2B1E16] font-mono shrink-0">
-                          {item.availability === 'available'
-                            ? `$${item.startingPrice.toFixed(0)}`
-                            : `From $${item.startingPrice.toFixed(0)}`}
-                        </span>
+                      <h3 className="text-base font-extrabold text-[#2B1E16]">{item.itemName}</h3>
+                      {item.description && (
+                        <p className="text-xs text-[#6B5444] leading-relaxed line-clamp-3">{item.description}</p>
                       )}
                     </div>
-                    <h3 className="text-base font-extrabold text-[#2B1E16]">{item.itemName}</h3>
-                    {item.description && (
-                      <p className="text-xs text-[#6B5444] leading-relaxed line-clamp-3">{item.description}</p>
-                    )}
-                  </div>
 
+                    <button
+                      type="button"
+                      onClick={() => handleRequestSimilar(item)}
+                      className={`w-full py-2 rounded-xl font-bold text-xs transition-colors cursor-pointer ${
+                        item.availability === 'available'
+                          ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                          : 'bg-[#F5EBDC] hover:bg-[#9A4A12] text-[#7A380D] hover:text-white'
+                      }`}
+                    >
+                      {item.availability === 'available' ? 'Inquire / Claim This Piece' : 'Request Something Similar'}
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+
+            {filteredPortfolio.length > PORTFOLIO_PAGE_SIZE && (
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                {!showAllPortfolio ? (
+                  <>
+                    <div className="inline-flex items-center gap-1.5 bg-[#FFFDF8] border border-[#E5D8C5] rounded-full px-2 py-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPortfolioPage((p) => (p - 1 + totalPortfolioPages) % totalPortfolioPages)
+                        }
+                        aria-label="Previous portfolio set"
+                        className="p-1 rounded-full hover:bg-[#EFE6D6] text-[#5B4333] cursor-pointer"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <div className="flex items-center gap-1.5 px-1">
+                        {Array.from({ length: totalPortfolioPages }).map((_, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setPortfolioPage(idx)}
+                            aria-label={`Portfolio view ${idx + 1}`}
+                            className={`h-2 rounded-full transition-all cursor-pointer ${
+                              portfolioPage === idx
+                                ? 'w-5 bg-[#9A4A12]'
+                                : 'w-2 bg-[#D6C3AC] hover:bg-[#B29778]'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPortfolioPage((p) => (p + 1) % totalPortfolioPages)}
+                        aria-label="Next portfolio set"
+                        className="p-1 rounded-full hover:bg-[#EFE6D6] text-[#5B4333] cursor-pointer"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowAllPortfolio(true)}
+                      className="px-4 py-2 rounded-full bg-[#2B1E16] hover:bg-[#3F2C20] text-[#FAF5EC] text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                    >
+                      Show All {filteredPortfolio.length} Pieces
+                    </button>
+                  </>
+                ) : (
                   <button
                     type="button"
-                    onClick={() => handleRequestSimilar(item)}
-                    className={`w-full py-2 rounded-xl font-bold text-xs transition-colors cursor-pointer ${
-                      item.availability === 'available'
-                        ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
-                        : 'bg-[#F5EBDC] hover:bg-[#9A4A12] text-[#7A380D] hover:text-white'
-                    }`}
+                    onClick={() => {
+                      setShowAllPortfolio(false);
+                      setPortfolioPage(0);
+                      const el = document.getElementById('portfolio');
+                      if (el) el.scrollIntoView({ behavior: 'smooth' });
+                    }}
+                    className="px-4 py-2 rounded-full bg-[#FFFDF8] hover:bg-[#EFE6D6] border border-[#DFCEB8] text-[#5B4333] text-xs font-bold transition-colors cursor-pointer"
                   >
-                    {item.availability === 'available' ? 'Inquire / Claim This Piece' : 'Request Something Similar'}
+                    Show Less (Back to 6 Rotating)
                   </button>
-                </div>
-              </article>
-            ))}
+                )}
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -599,20 +918,20 @@ export default function PublicStorefront({
                     </span>
                   )}
                 </div>
-                <div className="space-y-1 text-xs text-[#6B5444]">
+                <div className="space-y-1.5 text-xs text-[#6B5444]">
                   <div className="flex items-center gap-1.5">
                     <Calendar className="w-3.5 h-3.5 text-[#9A4A12] shrink-0" />
                     <span>
-                      {ev.startDate}
-                      {ev.endDate && ev.endDate !== ev.startDate ? ` – ${ev.endDate}` : ''}
+                      {formatEventDate(ev.startDate)}
+                      {ev.endDate && ev.endDate !== ev.startDate ? ` – ${formatEventDate(ev.endDate)}` : ''}
                     </span>
                   </div>
                   {(ev.startTime || ev.endTime) && (
                     <div className="flex items-center gap-1.5">
                       <Clock className="w-3.5 h-3.5 text-[#9A4A12] shrink-0" />
                       <span>
-                        {ev.startTime}
-                        {ev.endTime ? ` – ${ev.endTime}` : ''}
+                        {formatEventTime(ev.startTime)}
+                        {ev.endTime ? ` – ${formatEventTime(ev.endTime)}` : ''}
                       </span>
                     </div>
                   )}
@@ -623,11 +942,328 @@ export default function PublicStorefront({
                     </div>
                   )}
                 </div>
+                <div className="pt-2 border-t border-[#EFE6D6] flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                  {ev.location && (
+                    <a
+                      href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ev.location)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF6EE] hover:bg-[#EFE6D6] border border-[#DFCEB8] text-[#7A380D]"
+                    >
+                      <Navigation className="w-3 h-3" />
+                      Directions
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => downloadEventIcs(ev)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF6EE] hover:bg-[#EFE6D6] border border-[#DFCEB8] text-[#5B4333] cursor-pointer"
+                  >
+                    <CalendarPlus className="w-3 h-3" />
+                    Add to Calendar
+                  </button>
+                </div>
               </div>
             ))}
           </div>
         </section>
       )}
+
+      {/* Customer Reviews Strip + Leave a Review */}
+      <section id="reviews" className="max-w-6xl w-full mx-auto px-4 sm:px-6 pb-14 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div>
+            <span className="text-xs font-bold uppercase tracking-widest text-[#9A4A12]">
+              Customer Reviews
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-[#2B1E16] mt-1">
+              What Neighbors &amp; Shoppers Say
+            </h2>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setReviewFormOpen((prev) => !prev);
+                setPubRevSubmitted(false);
+                setPubRevError(null);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#9A4A12] hover:bg-[#7F3B0D] text-white text-xs font-bold shadow-xs cursor-pointer transition-colors"
+            >
+              <Star className="w-3.5 h-3.5 fill-current" />
+              {reviewFormOpen ? 'Close Review Form' : 'Leave a Review'}
+            </button>
+            <a
+              href="https://www.facebook.com/shepscw/reviews"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-[#9A4A12] hover:underline"
+            >
+              Read &amp; Leave Reviews on Facebook
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
+        </div>
+
+        {reviewFormOpen && (
+          <div className="rounded-2xl bg-[#FFFDF8] border border-[#DFCEB8] p-5 sm:p-6 shadow-xs">
+            {pubRevSubmitted ? (
+              <div className="text-center py-4 space-y-3">
+                <CheckCircle2 className="w-9 h-9 text-emerald-600 mx-auto" />
+                <div className="space-y-1">
+                  <h3 className="text-base font-extrabold text-[#2B1E16]">Thank you for sharing your review!</h3>
+                  <p className="text-xs sm:text-sm text-[#6B5444] max-w-md mx-auto">
+                    Your review has been sent for quick approval and will appear here shortly.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReviewFormOpen(false);
+                    setPubRevSubmitted(false);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#EFE6D6] hover:bg-[#E2D4BF] text-[#2B1E16] text-xs font-bold cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmitPublicReview} className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-extrabold text-[#2B1E16]">Share Your Experience</h3>
+                    <p className="text-xs text-[#6B5444]">
+                      Bought a custom piece or visited us at a market? Tell neighbors how it turned out!
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {[1, 2, 3, 4, 5].map((starVal) => (
+                      <button
+                        key={starVal}
+                        type="button"
+                        onClick={() => setPubRevRating(starVal)}
+                        className="p-1 cursor-pointer transition-transform hover:scale-110"
+                        title={`${starVal} star${starVal > 1 ? 's' : ''}`}
+                      >
+                        <Star
+                          className={`w-5 h-5 ${
+                            starVal <= pubRevRating
+                              ? 'text-amber-500 fill-amber-500'
+                              : 'text-[#D6C5AF]'
+                          }`}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-[#4A3628] mb-1">Your Name *</label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={80}
+                      value={pubRevAuthor}
+                      onChange={(e) => setPubRevAuthor(e.target.value)}
+                      placeholder="e.g. Sarah M."
+                      className="w-full rounded-xl bg-[#FAF6EE] border border-[#DFCEB8] px-3 py-2 text-sm text-[#2B1E16] focus:outline-none focus:border-[#9A4A12]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#4A3628] mb-1">Town / State</label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={pubRevLocation}
+                      onChange={(e) => setPubRevLocation(e.target.value)}
+                      placeholder="e.g. Fryeburg, ME"
+                      className="w-full rounded-xl bg-[#FAF6EE] border border-[#DFCEB8] px-3 py-2 text-sm text-[#2B1E16] focus:outline-none focus:border-[#9A4A12]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#4A3628] mb-1">Piece Purchased</label>
+                    <input
+                      type="text"
+                      maxLength={100}
+                      value={pubRevItemName}
+                      onChange={(e) => setPubRevItemName(e.target.value)}
+                      placeholder="e.g. Carved Camp Sign"
+                      className="w-full rounded-xl bg-[#FAF6EE] border border-[#DFCEB8] px-3 py-2 text-sm text-[#2B1E16] focus:outline-none focus:border-[#9A4A12]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#4A3628] mb-1">Your Review *</label>
+                  <textarea
+                    required
+                    rows={3}
+                    minLength={5}
+                    maxLength={1000}
+                    value={pubRevQuote}
+                    onChange={(e) => setPubRevQuote(e.target.value)}
+                    placeholder="What did you love about your piece?"
+                    className="w-full rounded-xl bg-[#FAF6EE] border border-[#DFCEB8] px-3 py-2 text-sm text-[#2B1E16] focus:outline-none focus:border-[#9A4A12]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#4A3628] mb-1">
+                    Add a Photo of Your Piece <span className="font-normal text-[#8A715D]">(optional)</span>
+                  </label>
+                  {pubRevPhoto ? (
+                    <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[#FAF6EE] border border-[#DFCEB8]">
+                      <img
+                        src={pubRevPhoto}
+                        alt="Review upload preview"
+                        className="w-16 h-16 rounded-lg object-cover border border-[#DFCEB8] shrink-0"
+                      />
+                      <div className="flex-1 text-xs text-[#4A3628]">
+                        <div className="font-bold">Photo attached</div>
+                        <div className="text-[#7A5E4B]">Will appear with your review once approved.</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPubRevPhoto(undefined)}
+                        className="px-2.5 py-1.5 rounded-lg text-xs font-bold text-red-700 hover:bg-red-50 cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <label
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setPubRevDragActive(true);
+                      }}
+                      onDragLeave={() => setPubRevDragActive(false)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setPubRevDragActive(false);
+                        const file = Array.from(e.dataTransfer.files || []).find((f) => f.type.startsWith('image/'));
+                        if (file) void handlePublicReviewPhotoFile(file);
+                      }}
+                      className={`flex flex-col sm:flex-row items-center justify-center gap-2 p-4 rounded-xl border-2 border-dashed cursor-pointer transition-colors text-xs ${
+                        pubRevDragActive
+                          ? 'border-[#9A4A12] bg-[#F3E8D6]/70 text-[#2B1E16]'
+                          : 'border-[#DFCEB8] bg-[#FAF6EE] text-[#6B5444] hover:border-[#9A4A12]/60'
+                      }`}
+                    >
+                      <Camera className="w-4 h-4 text-[#9A4A12] shrink-0" />
+                      <span>
+                        <strong className="text-[#2B1E16]">Click to upload / take a photo</strong> or drag &amp; drop an image here
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void handlePublicReviewPhotoFile(f);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
+
+                {pubRevError && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800">
+                    {pubRevError}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReviewFormOpen(false)}
+                    className="px-4 py-2 rounded-xl bg-[#EFE6D6] hover:bg-[#E2D4BF] text-[#2B1E16] text-xs font-bold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={pubRevSubmitting}
+                    className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#9A4A12] hover:bg-[#7F3B0D] disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                  >
+                    {pubRevSubmitting ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> Sending...
+                      </>
+                    ) : (
+                      <>
+                        <Send className="w-3.5 h-3.5" /> Submit Review
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+
+        {reviews.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {reviews.slice(0, 6).map((rev) => (
+              <div
+                key={rev.id}
+                className="rounded-2xl bg-[#FFFDF8] border border-[#E5D8C5] p-5 shadow-xs flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-0.5 text-amber-500">
+                      {Array.from({ length: Math.max(1, Math.min(5, rev.rating || 5)) }).map((_, i) => (
+                        <Star key={i} className="w-3.5 h-3.5 fill-amber-500" />
+                      ))}
+                    </div>
+                    {rev.source && (
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#F3E8D6] text-[#8A4212]">
+                        {rev.source}
+                      </span>
+                    )}
+                  </div>
+                  {rev.photoDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setReviewLightboxPhoto({
+                          url: rev.photoDataUrl!,
+                          caption: `${rev.author}${rev.itemName ? ` — ${rev.itemName}` : ''}`,
+                        })
+                      }
+                      className="w-full overflow-hidden rounded-xl border border-[#EFE6D6] cursor-pointer group block"
+                      title="Click to enlarge review photo"
+                    >
+                      <img
+                        src={rev.photoDataUrl}
+                        alt={rev.itemName ? `${rev.itemName} shared by ${rev.author}` : `Review photo by ${rev.author}`}
+                        className="h-40 w-full object-cover group-hover:scale-[1.02] transition-transform"
+                      />
+                    </button>
+                  )}
+                  <p className="text-xs sm:text-sm text-[#4A3628] leading-relaxed">
+                    &ldquo;{rev.quote}&rdquo;
+                  </p>
+                </div>
+                <div className="pt-2 border-t border-[#EFE6D6] text-xs">
+                  <div className="font-extrabold text-[#2B1E16]">
+                    {rev.author}
+                    {rev.location ? ` · ${rev.location}` : ''}
+                  </div>
+                  {rev.itemName && <div className="text-[11px] text-[#7A5E4B]">{rev.itemName}</div>}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          !reviewFormOpen && (
+            <div className="rounded-2xl bg-[#FFFDF8] border border-[#E5D8C5] p-6 text-center text-xs sm:text-sm text-[#6B5444]">
+              Have a piece from Shep&apos;s Custom Woodworks? Click <strong>Leave a Review</strong> above to share a photo and be the first featured review!
+            </div>
+          )
+        )}
+      </section>
 
       {/* How Custom Orders Work (3-step strip) */}
       <section className="max-w-6xl w-full mx-auto px-4 sm:px-6 pb-14">
@@ -668,16 +1304,69 @@ export default function PublicStorefront({
         </div>
       </section>
 
+      {/* Live Customizer Promo Strip */}
+      <section className="max-w-6xl w-full mx-auto px-4 sm:px-6 pb-14">
+        <div className="rounded-2xl bg-gradient-to-br from-[#2B1D14] to-[#3E2A1C] text-[#FAF5EC] p-6 sm:p-8 border border-[#9A4A12]/50 shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div className="space-y-2 max-w-2xl">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-amber-300">
+              <Sparkles className="w-3.5 h-3.5" /> Interactive Previewer
+            </span>
+            <h2 className="text-xl sm:text-2xl font-extrabold text-white">
+              Design &amp; Preview Your Own Custom Piece
+            </h2>
+            <p className="text-xs sm:text-sm text-[#E6D8C7]">
+              Try out family names, dog &amp; cat paws, cow tag stocking ornaments, state map pins, or custom signs
+              live — then send your exact preview straight to us for a free quote.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                ['christmas-tree', 'Name Tree'],
+                ['crossword-ornament', 'Crossword'],
+                ['cow-tag', 'Cow Tags'],
+                ['map-silhouette', 'State Map'],
+                ['custom-sign', 'Custom Sign'],
+              ] as const
+            ).map(([tId, label]) => (
+              <button
+                key={tId}
+                type="button"
+                onClick={() => {
+                  setCustomizerTab(tId);
+                  setCustomizerOpen(true);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1F140E] font-bold text-xs shadow-sm transition-colors cursor-pointer"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+
       {/* Request a Custom Quote Section */}
       <section id="quote-section" className="bg-[#EFE6D6]/70 border-y border-[#E2D4BF] py-14">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 space-y-6">
-          <div className="text-center space-y-1.5">
+          <div className="text-center space-y-2">
             <span className="text-xs font-bold uppercase tracking-widest text-[#9A4A12]">Custom Orders</span>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-[#2B1E16]">Request a Free Quote</h2>
             <p className="text-sm text-[#6B5444]">
               Tell us what you&apos;d like made — we&apos;ll get back to you with pricing, wood options, and turnaround
               time.
             </p>
+            <div className="pt-1">
+              <a
+                href="https://m.me/shepscw?text=Hi!%20I%27d%20like%20to%20ask%20about%20a%20custom%20woodwork%20piece."
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#FFFDF8] hover:bg-[#F5EBDC] border border-[#DFCEB8] text-xs font-bold text-[#7A380D] shadow-2xs transition-colors"
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-[#9A4A12]" />
+                Prefer to chat? Message us on Facebook Messenger
+                <ExternalLink className="w-3 h-3 opacity-70" />
+              </a>
+            </div>
           </div>
 
           {submitted ? (
@@ -701,6 +1390,22 @@ export default function PublicStorefront({
               onSubmit={handleSubmitQuote}
               className="rounded-2xl bg-[#FFFDF8] border border-[#E2D4BF] p-5 sm:p-7 shadow-sm space-y-4 text-sm"
             >
+              {customizerSpec && (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950">
+                  <span className="font-semibold">
+                    Live Customizer Design Attached ({customizerSpec.generator})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCustomizerSpec(undefined)}
+                    className="text-emerald-700 hover:text-emerald-950 cursor-pointer"
+                    title="Clear customizer design"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               {referenceItem && (
                 <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950">
                   <span>
@@ -772,19 +1477,32 @@ export default function PublicStorefront({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-[#4A3628] mb-1">Pickup / Delivery Preference</label>
-                <select
-                  value={deliveryPreference}
-                  onChange={(e) => setDeliveryPreference(e.target.value)}
-                  className="w-full rounded-xl bg-[#FAF6EE] border border-[#DFCEB8] focus:border-[#9A4A12] focus:outline-none px-3.5 py-2.5 text-[#2B1E16]"
-                >
-                  {DELIVERY_OPTIONS.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#4A3628] mb-1">Pickup / Delivery Preference</label>
+                  <select
+                    value={deliveryPreference}
+                    onChange={(e) => setDeliveryPreference(e.target.value)}
+                    className="w-full rounded-xl bg-[#FAF6EE] border border-[#DFCEB8] focus:border-[#9A4A12] focus:outline-none px-3.5 py-2.5 text-[#2B1E16]"
+                  >
+                    {DELIVERY_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#4A3628] mb-1">
+                    Needed By Date (Optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={neededBy}
+                    onChange={(e) => setNeededBy(e.target.value)}
+                    className="w-full rounded-xl bg-[#FAF6EE] border border-[#DFCEB8] focus:border-[#9A4A12] focus:outline-none px-3.5 py-2.5 text-[#2B1E16]"
+                  />
+                </div>
               </div>
 
               <div>
@@ -803,30 +1521,63 @@ export default function PublicStorefront({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#FAF6EE] hover:bg-[#F1E6D4] border border-[#DFCEB8] text-xs font-semibold text-[#5B4333] cursor-pointer transition-colors">
-                  <Camera className="w-4 h-4 text-[#9A4A12]" />
-                  <span>{photoDataUrl ? 'Reference Photo Attached' : 'Attach Inspiration Photo (Optional)'}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      if (f) {
-                        const compressed = await compressPhotoToDataUrl(f, 900, 0.72);
-                        setPhotoDataUrl(compressed);
-                      }
-                    }}
-                  />
-                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#FAF6EE] hover:bg-[#F1E6D4] border border-[#DFCEB8] text-xs font-semibold text-[#5B4333] cursor-pointer transition-colors">
+                    <Camera className="w-4 h-4 text-[#9A4A12]" />
+                    <span>Take Photo</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (f) {
+                          const compressed = await compressPhotoToDataUrl(f, 900, 0.72);
+                          setPhotoDataUrl(compressed);
+                        }
+                      }}
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#FAF6EE] hover:bg-[#F1E6D4] border border-[#DFCEB8] text-xs font-semibold text-[#5B4333] cursor-pointer transition-colors">
+                    <ImageIcon className="w-4 h-4 text-[#9A4A12]" />
+                    <span>{photoDataUrl ? 'Replace from Gallery' : 'Choose from Gallery'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (f) {
+                          const compressed = await compressPhotoToDataUrl(f, 900, 0.72);
+                          setPhotoDataUrl(compressed);
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
 
                 {photoDataUrl && (
-                  <div className="flex items-center gap-2">
-                    <img
-                      src={photoDataUrl}
-                      alt="Reference preview"
-                      className="w-10 h-10 rounded-lg object-cover border border-[#DFCEB8]"
-                    />
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setReviewLightboxPhoto({
+                          url: photoDataUrl,
+                          caption: 'Attached Design / Reference Preview',
+                        })
+                      }
+                      className="p-1 rounded-lg bg-[#FAF6EE] border border-[#DFCEB8] hover:border-[#9A4A12] cursor-pointer transition-colors"
+                      title="Click to view full image"
+                    >
+                      <img
+                        src={photoDataUrl}
+                        alt="Reference preview"
+                        className="h-14 max-w-[140px] object-contain"
+                      />
+                    </button>
                     <button
                       type="button"
                       onClick={() => setPhotoDataUrl(undefined)}
@@ -888,6 +1639,24 @@ export default function PublicStorefront({
                 <ExternalLink className="w-3.5 h-3.5 text-amber-400" />
                 facebook.com/shepscw
               </a>
+              <a
+                href="https://m.me/shepscw?text=Hi!%20I%27d%20like%20to%20ask%20about%20a%20custom%20woodwork%20piece."
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 hover:text-amber-300 transition-colors"
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-amber-400" />
+                Messenger
+              </a>
+              <a
+                href="https://www.facebook.com/shepscw/reviews"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 hover:text-amber-300 transition-colors"
+              >
+                <Star className="w-3.5 h-3.5 text-amber-400" />
+                Reviews
+              </a>
             </div>
           </div>
           <div className="flex items-center gap-3">
@@ -915,6 +1684,34 @@ export default function PublicStorefront({
           </div>
         </div>
       </footer>
+
+      {/* Lazy-Loaded Live Public Customizer Modal */}
+      {customizerOpen && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center text-white text-sm gap-2">
+              <Loader2 className="w-5 h-5 animate-spin text-amber-400" />
+              Loading live customizer...
+            </div>
+          }
+        >
+          <PublicCustomizer
+            initialTab={customizerTab}
+            onClose={() => setCustomizerOpen(false)}
+            onApplyDesign={(payload: AppliedCustomizerDesign) => {
+              setProjectType(payload.projectType);
+              setDimensions(payload.dimensions);
+              setDetails(payload.details);
+              setPhotoDataUrl(payload.photoDataUrl);
+              setCustomizerSpec(payload.customizerSpec);
+              setSubmitted(false);
+              setCustomizerOpen(false);
+              const el = document.getElementById('quote-section');
+              if (el) el.scrollIntoView({ behavior: 'smooth' });
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Portfolio Photo Lightbox */}
       {lightboxItem && (
@@ -959,6 +1756,37 @@ export default function PublicStorefront({
                   <X className="w-4 h-4" />
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Review Photo Lightbox */}
+      {reviewLightboxPhoto && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setReviewLightboxPhoto(null)}
+        >
+          <div
+            className="max-w-2xl w-full rounded-2xl bg-[#FFFDF8] overflow-hidden shadow-2xl border border-[#DFCEB8]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-[#1F140E] max-h-[70vh] flex items-center justify-center overflow-hidden">
+              <img
+                src={reviewLightboxPhoto.url}
+                alt={reviewLightboxPhoto.caption}
+                className="max-h-[70vh] w-auto object-contain"
+              />
+            </div>
+            <div className="p-4 flex items-center justify-between gap-4">
+              <div className="text-sm font-bold text-[#2B1E16]">{reviewLightboxPhoto.caption}</div>
+              <button
+                type="button"
+                onClick={() => setReviewLightboxPhoto(null)}
+                className="p-2 rounded-xl bg-[#EFE6D6] hover:bg-[#E2D4BF] text-[#2B1E16] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
           </div>
         </div>

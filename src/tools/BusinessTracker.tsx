@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import NumericInput from '../components/NumericInput';
+import { PhotoPickerButtons, PhotoPickerTrigger } from '../components/PhotoPicker';
 import {
   DollarSign,
   Receipt,
@@ -15,10 +16,13 @@ import {
   Check,
   Camera,
   FileText,
+  Star,
+  X,
 } from 'lucide-react';
 import type {
   AssetStatus,
   BusinessData,
+  CustomerReview,
   SavedVenue,
   ShopEvent,
   UsState,
@@ -33,8 +37,17 @@ import {
   openPrintableTaxReport,
 } from '../lib/taxReports';
 import { compressPhotoToDataUrl } from '../lib/imageCompress';
+import { deletePendingReview, loadPendingReviews } from '../lib/firebaseSync';
 
-export type BusinessSubTab = 'sales' | 'expenses' | 'mileage' | 'events' | 'assets' | 'portfolio' | 'import';
+export type BusinessSubTab =
+  | 'sales'
+  | 'expenses'
+  | 'mileage'
+  | 'events'
+  | 'assets'
+  | 'portfolio'
+  | 'reviews'
+  | 'import';
 
 interface BusinessTrackerProps {
   data: BusinessData;
@@ -465,6 +478,182 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
   const [portDropActive, setPortDropActive] = useState<boolean>(false);
   const [portDropNotice, setPortDropNotice] = useState<string | null>(null);
 
+  // --- CUSTOMER REVIEWS STATE ---
+  const [revAuthor, setRevAuthor] = useState('');
+  const [revLocation, setRevLocation] = useState('');
+  const [revRating, setRevRating] = useState<number>(5);
+  const [revItemName, setRevItemName] = useState('');
+  const [revSource, setRevSource] = useState<NonNullable<CustomerReview['source']>>('Facebook');
+  const [revDate, setRevDate] = useState(todayStr());
+  const [revQuote, setRevQuote] = useState('');
+  const [revPhoto, setRevPhoto] = useState<string | undefined>(undefined);
+  const [pendingReviews, setPendingReviews] = useState<CustomerReview[]>([]);
+  const [loadingPendingReviews, setLoadingPendingReviews] = useState(false);
+  const [revDragOverTarget, setRevDragOverTarget] = useState<string | null>(null);
+  const [showGalleryPicker, setShowGalleryPicker] = useState(false);
+  const [revPhotoNotice, setRevPhotoNotice] = useState<string | null>(null);
+
+  const pendingLoadedRef = useRef(false);
+  useEffect(() => {
+    if (pendingLoadedRef.current && subTab !== 'reviews') return;
+    pendingLoadedRef.current = true;
+    let active = true;
+    if (subTab === 'reviews') setLoadingPendingReviews(true);
+    loadPendingReviews()
+      .then((list) => {
+        if (active) setPendingReviews(list);
+      })
+      .finally(() => {
+        if (active) setLoadingPendingReviews(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [subTab]);
+
+  // Support Ctrl+V image paste while on the Reviews tab
+  useEffect(() => {
+    if (subTab !== 'reviews') return;
+    const onPaste = async (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (!blob) continue;
+          e.preventDefault();
+          try {
+            const url = await compressPhotoToDataUrl(blob as File);
+            setRevPhoto(url);
+            setRevPhotoNotice('Pasted photo attached to the New Review form!');
+          } catch {
+            setRevPhotoNotice('Could not read pasted image.');
+          }
+          break;
+        }
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [subTab]);
+
+  const attachReviewPhotoUrl = (targetId: 'form' | string, url: string) => {
+    if (targetId === 'form') {
+      setRevPhoto(url);
+      setRevPhotoNotice('Photo attached to the New Review form!');
+    } else {
+      setData((prev) => ({
+        ...prev,
+        reviews: (prev.reviews ?? []).map((x) => (x.id === targetId ? { ...x, photoDataUrl: url } : x)),
+      }));
+      setRevPhotoNotice('Photo attached to review!');
+    }
+  };
+
+  const handleReviewPhotoDrop = async (e: React.DragEvent, targetId: 'form' | string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setRevDragOverTarget(null);
+    setRevPhotoNotice(null);
+
+    // 1. Photo dragged directly from our Portfolio Gallery Tray
+    const galleryDataUrl = e.dataTransfer.getData('application/x-shepscw-photo');
+    if (galleryDataUrl) {
+      attachReviewPhotoUrl(targetId, galleryDataUrl);
+      return;
+    }
+
+    // 2. Local image file dragged from Explorer / OS gallery
+    const files = Array.from(e.dataTransfer.files || []).filter((f) => f.type.startsWith('image/'));
+    if (files.length > 0) {
+      try {
+        const url = await compressPhotoToDataUrl(files[0]);
+        attachReviewPhotoUrl(targetId, url);
+      } catch {
+        setRevPhotoNotice('Could not read that image file.');
+      }
+      return;
+    }
+
+    // 3. Image dragged from browser tab / Google Photos
+    const html = e.dataTransfer.getData('text/html') || '';
+    const srcMatch = html.match(/<img[^>]+src=["']([^"']+)["']/i);
+    const imgUrl = srcMatch?.[1] || e.dataTransfer.getData('text/uri-list') || '';
+    if (imgUrl && /^https?:\/\//i.test(imgUrl)) {
+      try {
+        const res = await fetch(imgUrl, { mode: 'cors' });
+        if (!res.ok) throw new Error('CORS blocked');
+        const blob = await res.blob();
+        if (!blob.type.startsWith('image/')) throw new Error('Not an image');
+        const url = await compressPhotoToDataUrl(blob as File);
+        attachReviewPhotoUrl(targetId, url);
+        return;
+      } catch {
+        setRevPhotoNotice(
+          'Browser blocked direct image drag (CORS) — right-click the photo → Copy Image, then press Ctrl+V right here!'
+        );
+        return;
+      }
+    }
+
+    setRevPhotoNotice('Drop a photo from the Portfolio Gallery tray, a local image file, or paste with Ctrl+V.');
+  };
+
+  const handleApprovePendingReview = async (pr: CustomerReview) => {
+    const published: CustomerReview = {
+      ...pr,
+      id: `rev-${Date.now()}`,
+      source: pr.source || 'Website',
+      date: pr.date || todayStr(),
+    };
+    setData((prev) => ({
+      ...prev,
+      reviews: [published, ...(prev.reviews ?? [])],
+    }));
+    setPendingReviews((prev) => prev.filter((x) => x.id !== pr.id));
+    setQuickFlash('Review published to storefront!');
+    window.setTimeout(() => setQuickFlash(null), 2200);
+    try {
+      await deletePendingReview(pr.id);
+    } catch {
+      // ignore cleanup errors; owner sync publishes the review
+    }
+  };
+
+  const handleDismissPendingReview = async (id: string) => {
+    setPendingReviews((prev) => prev.filter((x) => x.id !== id));
+    try {
+      await deletePendingReview(id);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleAddReview = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!revAuthor.trim() || !revQuote.trim()) return;
+    const item: CustomerReview = {
+      id: `rev-${Date.now()}`,
+      author: revAuthor.trim(),
+      location: revLocation.trim() || undefined,
+      rating: Math.max(1, Math.min(5, revRating)),
+      itemName: revItemName.trim() || undefined,
+      source: revSource,
+      date: revDate || todayStr(),
+      quote: revQuote.trim(),
+      ...(revPhoto ? { photoDataUrl: revPhoto } : {}),
+    };
+    setData((prev) => ({
+      ...prev,
+      reviews: [item, ...(prev.reviews ?? [])],
+    }));
+    setRevAuthor('');
+    setRevLocation('');
+    setRevItemName('');
+    setRevQuote('');
+    setRevPhoto(undefined);
+  };
+
   const attachOrCreatePortfolioImage = async (fileOrBlob: Blob, suggestedName?: string) => {
     const url = await compressPhotoToDataUrl(fileOrBlob as File);
     if (editingPortId) {
@@ -727,6 +916,7 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
     { id: 'events', label: 'Events', count: data.events.length, icon: Calendar },
     { id: 'assets', label: 'Assets', count: data.assets.length, icon: Wrench },
     { id: 'portfolio', label: 'Portfolio', count: data.portfolio.length, icon: Images },
+    { id: 'reviews', label: 'Reviews', count: (data.reviews ?? []).length, icon: Star },
     { id: 'import', label: 'Import / Tax CSV', icon: Upload },
   ];
 
@@ -751,6 +941,11 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                 {label}
                 {typeof count === 'number' && (
                   <span className="text-[10px] px-1.5 rounded-full bg-zinc-800 text-zinc-300">{count}</span>
+                )}
+                {id === 'reviews' && pendingReviews.length > 0 && (
+                  <span className="text-[10px] px-1.5 rounded-full bg-amber-500 text-zinc-950 font-bold">
+                    +{pendingReviews.length} pending
+                  </span>
                 )}
               </button>
             ))}
@@ -950,18 +1145,7 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                 />
               </div>
               <div className="sm:col-span-2 flex gap-1.5">
-                <label className="p-2 rounded-lg bg-zinc-950 border border-zinc-800 hover:border-zinc-600 cursor-pointer flex items-center justify-center" title="Attach Sale Photo">
-                  <Camera className={`w-4 h-4 ${salePhoto ? 'text-emerald-400' : 'text-zinc-400'}`} />
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      if (f) setSalePhoto(await compressPhotoToDataUrl(f));
-                    }}
-                  />
-                </label>
+                <PhotoPickerButtons hasPhoto={Boolean(salePhoto)} onPhoto={setSalePhoto} label="Sale Photo" />
                 <button
                   type="submit"
                   className="flex-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold flex items-center justify-center gap-1"
@@ -1175,18 +1359,11 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                   />
                 </div>
                 <div className="sm:col-span-2 flex gap-1.5">
-                  <label className="p-2 rounded-lg bg-zinc-950 border border-zinc-800 hover:border-zinc-600 cursor-pointer flex items-center justify-center" title="Attach Receipt / Tool Photo">
-                    <Camera className={`w-4 h-4 ${expReceipt ? 'text-emerald-400' : 'text-zinc-400'}`} />
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        if (f) setExpReceipt(await compressPhotoToDataUrl(f));
-                      }}
-                    />
-                  </label>
+                  <PhotoPickerButtons
+                    hasPhoto={Boolean(expReceipt)}
+                    onPhoto={setExpReceipt}
+                    label="Receipt / Tool Photo"
+                  />
                   <button
                     type="submit"
                     className="flex-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold flex items-center justify-center gap-1"
@@ -1195,6 +1372,26 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                   </button>
                 </div>
               </div>
+
+              {expReceipt && (
+                <div className="flex items-center gap-3 p-2 rounded-xl bg-zinc-950/70 border border-emerald-500/30">
+                  <img
+                    src={expReceipt}
+                    alt="Receipt preview"
+                    onClick={() => setLightboxPhoto(expReceipt)}
+                    className="w-10 h-10 rounded-lg object-cover border border-zinc-700 cursor-pointer hover:border-amber-400 shrink-0"
+                    title="Click to view receipt preview"
+                  />
+                  <span className="text-xs text-emerald-300 font-medium flex-1">Receipt photo attached</span>
+                  <button
+                    type="button"
+                    onClick={() => setExpReceipt(undefined)}
+                    className="px-2 py-1 rounded-lg text-[11px] text-red-400 hover:bg-red-500/10 border border-transparent hover:border-red-500/30"
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
 
               {/* Zero Double-Entry: Tools Expense -> Also Add to Assets! */}
               {expType === 'Tools' && (
@@ -1240,7 +1437,7 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                       <th className="p-3">Description</th>
                       <th className="p-3">Event</th>
                       <th className="p-3 text-right">Amount</th>
-                      <th className="p-3 w-10"></th>
+                      <th className="p-3 w-16"></th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-800/80">
@@ -1265,13 +1462,33 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                         <td className="p-3 text-zinc-400">{ex.eventId ? resolveEventLabel(ex.eventId) : '—'}</td>
                         <td className="p-3 text-right font-mono font-bold text-red-400">${ex.amount.toFixed(2)}</td>
                         <td className="p-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => setData((p) => ({ ...p, expenses: p.expenses.filter((x) => x.id !== ex.id) }))}
-                            className="text-zinc-500 hover:text-red-400"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          <div className="flex items-center justify-end gap-2">
+                            <PhotoPickerTrigger
+                              title={ex.receiptPhotoDataUrl ? 'Replace receipt photo' : 'Attach receipt photo'}
+                              className="p-1 rounded hover:bg-zinc-800 flex items-center justify-center"
+                              onPhoto={(url) =>
+                                setData((p) => ({
+                                  ...p,
+                                  expenses: p.expenses.map((x) =>
+                                    x.id === ex.id ? { ...x, receiptPhotoDataUrl: url } : x
+                                  ),
+                                }))
+                              }
+                            >
+                              <Camera
+                                className={`w-3.5 h-3.5 ${
+                                  ex.receiptPhotoDataUrl ? 'text-emerald-400' : 'text-zinc-500 hover:text-amber-400'
+                                }`}
+                              />
+                            </PhotoPickerTrigger>
+                            <button
+                              type="button"
+                              onClick={() => setData((p) => ({ ...p, expenses: p.expenses.filter((x) => x.id !== ex.id) }))}
+                              className="text-zinc-500 hover:text-red-400"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1647,18 +1864,7 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                 <input type="number" value={astPrice} onChange={(e) => setAstPrice(e.target.value)} placeholder="600" className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5 font-mono" />
               </div>
               <div className="sm:col-span-2 flex gap-1.5">
-                <label className="p-2 rounded-lg bg-zinc-950 border border-zinc-800 cursor-pointer flex items-center justify-center" title="Attach Tool Photo">
-                  <Camera className={`w-4 h-4 ${astPhoto ? 'text-emerald-400' : 'text-zinc-400'}`} />
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      if (f) setAstPhoto(await compressPhotoToDataUrl(f));
-                    }}
-                  />
-                </label>
+                <PhotoPickerButtons hasPhoto={Boolean(astPhoto)} onPhoto={setAstPhoto} label="Tool Photo" />
                 <button type="submit" className="flex-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold">
                   + Add
                 </button>
@@ -1668,27 +1874,22 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
               {data.assets.map((a) => (
                 <div key={a.id} className="p-3.5 rounded-2xl bg-zinc-900/70 border border-zinc-800 flex gap-3 items-center">
-                  <label className="w-16 h-16 rounded-xl bg-zinc-950 border border-zinc-800 overflow-hidden flex items-center justify-center shrink-0 cursor-pointer hover:border-amber-500/60" title="Click to add/replace photo">
+                  <PhotoPickerTrigger
+                    title="Add or replace tool photo"
+                    className="w-16 h-16 rounded-xl bg-zinc-950 border border-zinc-800 overflow-hidden flex items-center justify-center shrink-0 cursor-pointer hover:border-amber-500/60"
+                    onPhoto={(url) =>
+                      setData((p) => ({
+                        ...p,
+                        assets: p.assets.map((x) => (x.id === a.id ? { ...x, photoDataUrl: url } : x)),
+                      }))
+                    }
+                  >
                     {a.photoDataUrl ? (
                       <img src={a.photoDataUrl} alt={a.toolName} className="w-full h-full object-cover" />
                     ) : (
                       <Camera className="w-5 h-5 text-zinc-600" />
                     )}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        if (!f) return;
-                        const url = await compressPhotoToDataUrl(f);
-                        setData((p) => ({
-                          ...p,
-                          assets: p.assets.map((x) => (x.id === a.id ? { ...x, photoDataUrl: url } : x)),
-                        }));
-                      }}
-                    />
-                  </label>
+                  </PhotoPickerTrigger>
                   <div className="flex-1 min-w-0 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-white truncate">{a.toolName}</span>
@@ -1736,7 +1937,7 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
               onSubmit={handleAddPortfolio}
               className="p-4 rounded-2xl bg-zinc-900/70 border border-zinc-800 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end text-xs"
             >
-              <div className="sm:col-span-3">
+              <div className="sm:col-span-2">
                 <label className="block text-[10px] text-zinc-400 mb-1">Item Name</label>
                 <input type="text" required value={portName} onChange={(e) => setPortName(e.target.value)} placeholder="e.g. Custom Chess Table" className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5" />
               </div>
@@ -1768,19 +1969,8 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                 <label className="block text-[10px] text-zinc-400 mb-1">Description</label>
                 <input type="text" value={portDesc} onChange={(e) => setPortDesc(e.target.value)} placeholder="Maple and Walnut..." className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5" />
               </div>
-              <div className="sm:col-span-1 flex gap-1.5">
-                <label className="p-2 rounded-lg bg-zinc-950 border border-zinc-800 cursor-pointer flex items-center justify-center" title="Attach Portfolio Photo">
-                  <Camera className={`w-4 h-4 ${portPhoto ? 'text-emerald-400' : 'text-zinc-400'}`} />
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      if (f) setPortPhoto(await compressPhotoToDataUrl(f));
-                    }}
-                  />
-                </label>
+              <div className="sm:col-span-2 flex gap-1.5">
+                <PhotoPickerButtons hasPhoto={Boolean(portPhoto)} onPhoto={setPortPhoto} label="Portfolio Photo" />
                 <button type="submit" className="flex-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold">
                   + Add
                 </button>
@@ -1812,7 +2002,16 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {data.portfolio.map((p) => (
                 <div key={p.id} className="rounded-2xl bg-zinc-900/70 border border-zinc-800 overflow-hidden flex flex-col">
-                  <label className="h-44 bg-zinc-950 flex items-center justify-center cursor-pointer relative group">
+                  <PhotoPickerTrigger
+                    title="Add or replace portfolio photo"
+                    className="h-44 w-full bg-zinc-950 flex items-center justify-center cursor-pointer relative group"
+                    onPhoto={(url) =>
+                      setData((prev) => ({
+                        ...prev,
+                        portfolio: prev.portfolio.map((x) => (x.id === p.id ? { ...x, photoDataUrl: url } : x)),
+                      }))
+                    }
+                  >
                     {p.photoDataUrl ? (
                       <img src={p.photoDataUrl} alt={p.itemName} className="w-full h-full object-cover" />
                     ) : (
@@ -1821,21 +2020,7 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                         <span>Click to add photo</span>
                       </div>
                     )}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        if (!f) return;
-                        const url = await compressPhotoToDataUrl(f);
-                        setData((prev) => ({
-                          ...prev,
-                          portfolio: prev.portfolio.map((x) => (x.id === p.id ? { ...x, photoDataUrl: url } : x)),
-                        }));
-                      }}
-                    />
-                  </label>
+                  </PhotoPickerTrigger>
                   <div className="p-3.5 space-y-2 flex-1 flex flex-col justify-between text-xs">
                     {editingPortId === p.id ? (
                       <div className="space-y-2">
@@ -1978,6 +2163,407 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                 </div>
               ))}
             </div>
+          </div>
+        )}
+
+        {/* ==================== 6b. CUSTOMER REVIEWS TAB ==================== */}
+        {subTab === 'reviews' && (
+          <div className="space-y-5">
+            {(loadingPendingReviews || pendingReviews.length > 0) && (
+              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/40 space-y-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-amber-300 flex items-center gap-1.5">
+                    <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
+                    Pending Customer Submissions ({pendingReviews.length})
+                  </h3>
+                  <span className="text-[11px] text-amber-200/80">
+                    Approve to publish on the public site, or Dismiss to remove.
+                  </span>
+                </div>
+                {loadingPendingReviews && pendingReviews.length === 0 ? (
+                  <div className="text-xs text-amber-200/70">Checking for new website review submissions...</div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {pendingReviews.map((pr) => (
+                      <div
+                        key={pr.id}
+                        className="p-3.5 rounded-xl bg-zinc-950/90 border border-amber-500/30 flex flex-col justify-between gap-3"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-0.5 text-amber-400">
+                              {Array.from({ length: Math.max(1, Math.min(5, pr.rating || 5)) }).map((_, idx) => (
+                                <Star key={idx} className="w-3.5 h-3.5 fill-amber-400" />
+                              ))}
+                            </div>
+                            <span className="text-[10px] text-zinc-400">{pr.date || 'Website'}</span>
+                          </div>
+                          {pr.photoDataUrl && (
+                            <img
+                              src={pr.photoDataUrl}
+                              alt={pr.itemName || `Submitted by ${pr.author}`}
+                              onClick={() => setLightboxPhoto(pr.photoDataUrl!)}
+                              className="h-32 w-full object-cover rounded-lg border border-zinc-800 cursor-pointer hover:border-amber-400"
+                              title="Click to enlarge photo"
+                            />
+                          )}
+                          <p className="text-zinc-200 leading-relaxed">&ldquo;{pr.quote}&rdquo;</p>
+                          <div className="text-[11px] text-zinc-400">
+                            <strong className="text-white">{pr.author}</strong>
+                            {pr.location ? ` · ${pr.location}` : ''}
+                            {pr.itemName ? ` — ${pr.itemName}` : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 pt-2 border-t border-zinc-800">
+                          <button
+                            type="button"
+                            onClick={() => void handleApprovePendingReview(pr)}
+                            className="flex-1 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold flex items-center justify-center gap-1 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" /> Approve &amp; Publish
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDismissPendingReview(pr.id)}
+                            className="px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-red-500/20 border border-zinc-700 hover:border-red-500/40 text-zinc-300 hover:text-red-300 font-semibold cursor-pointer"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <form
+              onSubmit={handleAddReview}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setRevDragOverTarget('form');
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                  setRevDragOverTarget((cur) => (cur === 'form' ? null : cur));
+                }
+              }}
+              onDrop={(e) => void handleReviewPhotoDrop(e, 'form')}
+              className={`p-4 rounded-2xl border space-y-3 text-xs transition-colors ${
+                revDragOverTarget === 'form'
+                  ? 'bg-amber-500/10 border-amber-400'
+                  : 'bg-zinc-900/70 border-zinc-800'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
+                    <Star className="w-4 h-4 text-amber-400" />
+                    Add Customer Review for Public Site
+                  </h3>
+                  <p className="text-[11px] text-zinc-400">
+                    Copy reviews from Facebook, Google, or markets — or drag any photo from your Portfolio Gallery or computer right onto this form or onto any saved review card below (Ctrl+V works too!).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowGalleryPicker((v) => !v)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    showGalleryPicker
+                      ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                      : 'bg-zinc-950 border-zinc-700 text-zinc-300 hover:border-amber-500/50'
+                  }`}
+                >
+                  <Images className="w-3.5 h-3.5" />
+                  {showGalleryPicker ? 'Hide Portfolio Gallery' : 'Pick / Drag from Portfolio Gallery'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                <div className="sm:col-span-3">
+                  <label className="block text-[10px] text-zinc-400 mb-1">Customer Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={revAuthor}
+                    onChange={(e) => setRevAuthor(e.target.value)}
+                    placeholder="Sarah M."
+                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[10px] text-zinc-400 mb-1">Town / State</label>
+                  <input
+                    type="text"
+                    value={revLocation}
+                    onChange={(e) => setRevLocation(e.target.value)}
+                    placeholder="Fryeburg, ME"
+                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5"
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="block text-[10px] text-zinc-400 mb-1">Item Purchased</label>
+                  <input
+                    type="text"
+                    value={revItemName}
+                    onChange={(e) => setRevItemName(e.target.value)}
+                    placeholder="Carved Cabin Sign"
+                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[10px] text-zinc-400 mb-1">Source</label>
+                  <select
+                    value={revSource}
+                    onChange={(e) => setRevSource(e.target.value as NonNullable<CustomerReview['source']>)}
+                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5"
+                  >
+                    <option value="Facebook">Facebook</option>
+                    <option value="Google">Google</option>
+                    <option value="Market">Craft Fair / Market</option>
+                    <option value="Website">Website</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[10px] text-zinc-400 mb-1">Rating</label>
+                  <select
+                    value={revRating}
+                    onChange={(e) => setRevRating(Number(e.target.value))}
+                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5"
+                  >
+                    {[5, 4, 3, 2, 1].map((n) => (
+                      <option key={n} value={n}>
+                        {n} ★
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                <div className="sm:col-span-6">
+                  <label className="block text-[10px] text-zinc-400 mb-1">Review Quote *</label>
+                  <textarea
+                    required
+                    rows={2}
+                    value={revQuote}
+                    onChange={(e) => setRevQuote(e.target.value)}
+                    placeholder="Paste the customer's review text here..."
+                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5 resize-y"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[10px] text-zinc-400 mb-1">Date</label>
+                  <input
+                    type="date"
+                    value={revDate}
+                    onChange={(e) => setRevDate(e.target.value)}
+                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2 py-1.5"
+                  />
+                </div>
+                <div className="sm:col-span-4 flex items-center gap-1.5">
+                  <PhotoPickerButtons hasPhoto={Boolean(revPhoto)} onPhoto={setRevPhoto} label="Review Photo" />
+                  <button
+                    type="submit"
+                    className="flex-1 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold flex items-center justify-center gap-1"
+                  >
+                    <Plus className="w-4 h-4" /> Add Review
+                  </button>
+                </div>
+              </div>
+
+              {revPhoto && (
+                <div className="flex items-center gap-3 p-2 rounded-xl bg-zinc-950/70 border border-emerald-500/30">
+                  <img
+                    src={revPhoto}
+                    alt="Review photo preview"
+                    onClick={() => setLightboxPhoto(revPhoto)}
+                    className="w-10 h-10 rounded-lg object-cover border border-zinc-700 cursor-pointer hover:border-amber-400 shrink-0"
+                    title="Click to view review photo"
+                  />
+                  <span className="text-xs text-emerald-300 font-medium flex-1">Customer photo attached</span>
+                  <button
+                    type="button"
+                    onClick={() => setRevPhoto(undefined)}
+                    className="px-2 py-1 rounded-lg text-[11px] text-red-400 hover:bg-red-500/10 border border-transparent hover:border-red-500/30"
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
+
+              {revPhotoNotice && (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200">
+                  <span>{revPhotoNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setRevPhotoNotice(null)}
+                    className="text-amber-300 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {showGalleryPicker && (
+                <div className="p-3 rounded-xl bg-zinc-950/90 border border-zinc-800 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-zinc-200">
+                      Portfolio Gallery Photos — click to attach to new review, or drag onto any review card below
+                    </span>
+                    <span className="text-[10px] text-zinc-500">
+                      {data.portfolio.filter((p) => p.photoDataUrl).length} photos
+                    </span>
+                  </div>
+                  {data.portfolio.filter((p) => p.photoDataUrl).length === 0 ? (
+                    <div className="text-[11px] text-zinc-500 py-2">
+                      No portfolio photos yet. Add photos in the Portfolio tab first.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2 max-h-48 overflow-y-auto pr-1">
+                      {data.portfolio
+                        .filter((p) => p.photoDataUrl)
+                        .map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            draggable
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData('application/x-shepscw-photo', p.photoDataUrl!);
+                              e.dataTransfer.effectAllowed = 'copy';
+                            }}
+                            onClick={() => {
+                              setRevPhoto(p.photoDataUrl!);
+                              setRevPhotoNotice(`Attached "${p.itemName}" photo to New Review form!`);
+                            }}
+                            title={`Click to attach "${p.itemName}" or drag onto any review card`}
+                            className="group relative aspect-square rounded-lg overflow-hidden border border-zinc-800 hover:border-amber-400 cursor-grab active:cursor-grabbing bg-zinc-900"
+                          >
+                            <img
+                              src={p.photoDataUrl}
+                              alt={p.itemName}
+                              draggable={false}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                            />
+                            <span className="absolute inset-x-0 bottom-0 bg-black/70 text-[9px] text-zinc-200 px-1 py-0.5 truncate">
+                              {p.itemName}
+                            </span>
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </form>
+
+            {(data.reviews ?? []).length === 0 ? (
+              <div className="p-8 rounded-2xl border border-zinc-800 bg-zinc-900/40 text-center text-xs text-zinc-500">
+                No reviews added yet. Add a few Facebook or market reviews above to display them on your public storefront.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                {(data.reviews ?? []).map((r) => (
+                  <div
+                    key={r.id}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setRevDragOverTarget(r.id);
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                        setRevDragOverTarget((cur) => (cur === r.id ? null : cur));
+                      }
+                    }}
+                    onDrop={(e) => void handleReviewPhotoDrop(e, r.id)}
+                    className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 text-xs transition-colors ${
+                      revDragOverTarget === r.id
+                        ? 'bg-amber-500/15 border-amber-400'
+                        : 'bg-zinc-900/70 border-zinc-800'
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-0.5 text-amber-400">
+                          {Array.from({ length: r.rating }).map((_, idx) => (
+                            <Star key={idx} className="w-3.5 h-3.5 fill-amber-400" />
+                          ))}
+                        </div>
+                        {r.source && (
+                          <span className="px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 text-[10px]">
+                            {r.source}
+                          </span>
+                        )}
+                      </div>
+                      {r.photoDataUrl && (
+                        <div className="relative">
+                          <img
+                            src={r.photoDataUrl}
+                            alt={r.itemName || `Photo from ${r.author}`}
+                            onClick={() => setLightboxPhoto(r.photoDataUrl!)}
+                            className="h-36 w-full object-cover rounded-xl border border-zinc-800 cursor-pointer hover:border-amber-400/70 transition-colors"
+                            title="Click to enlarge photo"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setData((prev) => ({
+                                ...prev,
+                                reviews: (prev.reviews ?? []).map((x) =>
+                                  x.id === r.id ? { ...x, photoDataUrl: undefined } : x
+                                ),
+                              }))
+                            }
+                            className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-zinc-950/85 border border-zinc-700 text-[10px] text-zinc-300 hover:text-red-400 cursor-pointer"
+                            title="Remove photo from review"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      )}
+                      <p className="text-zinc-200 leading-relaxed">&ldquo;{r.quote}&rdquo;</p>
+                    </div>
+                    <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-white">
+                          {r.author}
+                          {r.location ? ` · ${r.location}` : ''}
+                        </div>
+                        {r.itemName && <div className="text-[11px] text-zinc-400">{r.itemName}</div>}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <PhotoPickerTrigger
+                          onPhoto={(url) =>
+                            setData((prev) => ({
+                              ...prev,
+                              reviews: (prev.reviews ?? []).map((x) =>
+                                x.id === r.id ? { ...x, photoDataUrl: url } : x
+                              ),
+                            }))
+                          }
+                          title={r.photoDataUrl ? 'Replace review photo' : 'Add photo to review'}
+                          className="text-zinc-500 hover:text-amber-400 cursor-pointer"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                        </PhotoPickerTrigger>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setData((prev) => ({
+                              ...prev,
+                              reviews: (prev.reviews ?? []).filter((x) => x.id !== r.id),
+                            }))
+                          }
+                          className="text-zinc-500 hover:text-red-400 cursor-pointer"
+                          title="Delete review"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

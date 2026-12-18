@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Cat,
   CheckCircle2,
+  Dog,
   Download,
   Loader2,
-  PawPrint,
   Plus,
   Trash2,
   Trees,
@@ -12,9 +13,11 @@ import {
 } from 'lucide-react';
 import type { MultiPolygon } from 'polygon-clipping';
 import NumericInput from '../../components/NumericInput';
+import HangingHoleSlider from '../../components/HangingHoleSlider';
 import {
   BUNDLED_GENERATOR_FONTS,
   PT_PER_INCH,
+  PT_PER_MM,
   buildC180SheetSvg,
   downloadSvgFile,
   preloadAllBundledFonts,
@@ -22,11 +25,14 @@ import {
   type PackedSheetResult,
 } from '../../lib/generatorEngine';
 import {
+  catPawCutoutMultiPolygon,
+  circleMultiPolygon,
   getMultiPolygonBounds,
   hollowStarMultiPolygon,
   multiPolygonToSvgPathD,
   pawPrintCutoutMultiPolygon,
   rectMultiPolygon,
+  starMultiPolygon,
   textToMultiPolygonPt,
   unionAllMultiPolygons,
 } from '../../lib/booleanSvg';
@@ -35,11 +41,15 @@ import {
   loadUploadedFontFile,
   type FontEntry,
 } from '../../lib/fontLibrary';
+import type { CustomizerSpec } from '../../types/business';
+
+type PetPawType = 'none' | 'dog' | 'cat';
+type StarStyle = 'hollow' | 'solid' | 'none';
 
 interface TreeNameRow {
   id: string;
   name: string;
-  isPet: boolean;
+  petType: PetPawType;
 }
 
 const TREE_FONT_IDS = [
@@ -49,19 +59,25 @@ const TREE_FONT_IDS = [
 ];
 
 const INITIAL_ROWS: TreeNameRow[] = [
-  { id: '1', name: 'AVA', isPet: false },
-  { id: '2', name: 'MIKE', isPet: false },
-  { id: '3', name: 'TEDDY', isPet: false },
-  { id: '4', name: 'MATILDA', isPet: false },
-  { id: '5', name: 'SHARKY', isPet: true },
-  { id: '6', name: 'FRANKIE', isPet: true },
+  { id: '1', name: 'AVA', petType: 'none' },
+  { id: '2', name: 'MIKE', petType: 'none' },
+  { id: '3', name: 'TEDDY', petType: 'none' },
+  { id: '4', name: 'MATILDA', petType: 'none' },
+  { id: '5', name: 'SHARKY', petType: 'dog' },
+  { id: '6', name: 'FRANKIE', petType: 'cat' },
 ];
 
-export default function ChristmasNameTreeGenerator() {
+type TreeInitialParams = Extract<CustomizerSpec, { generator: 'christmas-tree' }>['params'];
+
+interface ChristmasNameTreeGeneratorProps {
+  initialParams?: TreeInitialParams | null;
+}
+
+export default function ChristmasNameTreeGenerator({ initialParams }: ChristmasNameTreeGeneratorProps) {
   const [rows, setRows] = useState<TreeNameRow[]>(INITIAL_ROWS);
   const [newName, setNewName] = useState<string>('');
   const [autoSort, setAutoSort] = useState<boolean>(true);
-  const [includeStar, setIncludeStar] = useState<boolean>(true);
+  const [starStyle, setStarStyle] = useState<StarStyle>('hollow');
   const [yearText, setYearText] = useState<string>(String(new Date().getFullYear()));
 
   const [fontId, setFontId] = useState<string>('bundled:anton');
@@ -72,6 +88,8 @@ export default function ChristmasNameTreeGenerator() {
   const [unit, setUnit] = useState<'in' | 'mm'>('in');
   const [heightIn, setHeightIn] = useState<number>(4.25);
   const [barThicknessMm, setBarThicknessMm] = useState<number>(2.4);
+  const [includeLoop, setIncludeLoop] = useState<boolean>(true);
+  const [holeDiameterMm, setHoleDiameterMm] = useState<number>(3);
   const [previewStyle, setPreviewStyle] = useState<'wood' | 'cutlines'>('wood');
 
   const [generating, setGenerating] = useState<boolean>(false);
@@ -86,12 +104,27 @@ export default function ChristmasNameTreeGenerator() {
     preloadAllBundledFonts();
   }, []);
 
+  useEffect(() => {
+    if (!initialParams) return;
+    setRows(
+      initialParams.rows.map((r, i) => ({
+        id: `prefill-${Date.now()}-${i}`,
+        name: r.name.toUpperCase(),
+        petType: r.petType,
+      }))
+    );
+    setStarStyle(initialParams.starStyle);
+    setYearText(initialParams.yearText);
+    setFontId(initialParams.fontId);
+    setHeightIn(initialParams.heightIn);
+  }, [initialParams]);
+
   const orderedRows = useMemo(() => {
     const valid = rows.filter((r) => r.name.trim().length > 0);
     if (!autoSort) return valid;
     return [...valid].sort((a, b) => {
-      const aLen = a.name.trim().length + (a.isPet ? 1.5 : 0);
-      const bLen = b.name.trim().length + (b.isPet ? 1.5 : 0);
+      const aLen = a.name.trim().length + (a.petType !== 'none' ? 1.5 : 0);
+      const bLen = b.name.trim().length + (b.petType !== 'none' ? 1.5 : 0);
       return aLen - bLen;
     });
   }, [rows, autoSort]);
@@ -99,12 +132,14 @@ export default function ChristmasNameTreeGenerator() {
   const addRow = () => {
     const clean = newName.trim().toUpperCase();
     if (!clean) return;
-    setRows((prev) => [...prev, { id: `${Date.now()}-${Math.random()}`, name: clean, isPet: false }]);
+    setRows((prev) => [...prev, { id: `${Date.now()}-${Math.random()}`, name: clean, petType: 'none' }]);
     setNewName('');
   };
 
-  const togglePet = (id: string) => {
-    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, isPet: !r.isPet } : r)));
+  const setRowPetType = (id: string, kind: 'dog' | 'cat') => {
+    setRows((prev) =>
+      prev.map((r) => (r.id === id ? { ...r, petType: r.petType === kind ? 'none' : kind } : r))
+    );
   };
 
   const updateRowName = (id: string, val: string) => {
@@ -143,11 +178,14 @@ export default function ChristmasNameTreeGenerator() {
 
         let cursorY = 0;
 
-        // 1. Optional hollow star at top
-        if (includeStar) {
-          const starOuterR = rowH * 0.62;
-          const starCy = starOuterR * 0.88;
-          const starMp = hollowStarMultiPolygon(0, starCy, starOuterR, Math.max(3.6, barH * 0.78));
+        // 1. Optional star at top (thickened laser-safe hollow rim or solid)
+        if (starStyle !== 'none') {
+          const starOuterR = rowH * 0.72;
+          const starCy = starOuterR * 0.9;
+          const starMp =
+            starStyle === 'solid'
+              ? starMultiPolygon(0, starCy, starOuterR, starOuterR * 0.46)
+              : hollowStarMultiPolygon(0, starCy, starOuterR, Math.max(4.8, barH * 0.95));
           allParts.push(starMp);
           cursorY = starCy + starOuterR * 0.62;
         }
@@ -158,22 +196,48 @@ export default function ChristmasNameTreeGenerator() {
           const row = orderedRows[idx];
           const textStr = row.name.trim().toUpperCase();
           const rowCy = cursorY + rowH * 0.5;
+          const nextCursorY = cursorY + rowH + barH * 0.35 - overlap;
+          const hasPaw = row.petType !== 'none';
 
           // Measure text width first so if there's a pet paw we center [TEXT + PAW] together
           const tempText = textToMultiPolygonPt(otFont, textStr, 0, rowCy, fontSizePt, 1.2);
-          const pawSize = row.isPet ? rowH * 0.96 : 0;
-          const pawGap = row.isPet ? rowH * 0.14 : 0;
-          const totalRowW = tempText.widthPt + (row.isPet ? pawGap + pawSize : 0);
+          let rawPaw: MultiPolygon | null = null;
+          let pawBounds: { minX: number; minY: number; width: number; height: number } | null = null;
+          let pawScale = 1;
+          let actualPawW = 0;
+          const pawGap = hasPaw ? rowH * 0.14 : 0;
+          const pawTopY = cursorY;
+          const pawBottomY = nextCursorY + barH * 0.15;
+
+          if (hasPaw) {
+            rawPaw =
+              row.petType === 'cat'
+                ? catPawCutoutMultiPolygon(0, 0, 100)
+                : pawPrintCutoutMultiPolygon(0, 0, 100);
+            pawBounds = getMultiPolygonBounds(rawPaw);
+            pawScale = (pawBottomY - pawTopY) / Math.max(1, pawBounds.height);
+            actualPawW = pawBounds.width * pawScale;
+          }
+
+          const totalRowW = tempText.widthPt + (hasPaw ? pawGap + actualPawW : 0);
           rowWidths.push(totalRowW);
 
-          const textCx = row.isPet ? -(pawGap + pawSize) * 0.5 : 0;
+          const textCx = hasPaw ? -(pawGap + actualPawW) * 0.5 : 0;
           const placedText = textToMultiPolygonPt(otFont, textStr, textCx, rowCy, fontSizePt, 1.2);
           allParts.push(placedText.mp);
 
-          if (row.isPet) {
-            const pawCx = placedText.maxX + pawGap + pawSize * 0.5;
-            const pawMp = pawPrintCutoutMultiPolygon(pawCx, rowCy, pawSize);
-            allParts.push(pawMp);
+          if (rawPaw && pawBounds) {
+            const pawLeftX = placedText.maxX + pawGap;
+            const pb = pawBounds;
+            const placedPaw: MultiPolygon = rawPaw.map((poly) =>
+              poly.map((ring) =>
+                ring.map(([x, y]): [number, number] => [
+                  pawLeftX + (x - pb.minX) * pawScale,
+                  pawTopY + (y - pb.minY) * pawScale,
+                ])
+              )
+            );
+            allParts.push(placedPaw);
           }
 
           // Top connector bar under the star or between previous row and current row
@@ -181,13 +245,13 @@ export default function ChristmasNameTreeGenerator() {
             const prevW = rowWidths[idx - 1];
             const barW = Math.max(prevW, totalRowW) + 4;
             allParts.push(rectMultiPolygon(-barW * 0.5, cursorY - barH * 0.5, barW, barH));
-          } else if (includeStar) {
+          } else if (starStyle !== 'none') {
             // Short bar fusing star bottom points to top name
-            const starBridgeW = Math.min(totalRowW + 2, rowH * 1.15);
+            const starBridgeW = Math.min(totalRowW + 2, rowH * 1.25);
             allParts.push(rectMultiPolygon(-starBridgeW * 0.5, cursorY - barH * 0.4, starBridgeW, barH));
           }
 
-          cursorY += rowH + barH * 0.35 - overlap;
+          cursorY = nextCursorY;
         }
 
         // Bottom base bar under the longest row
@@ -231,15 +295,71 @@ export default function ChristmasNameTreeGenerator() {
           )
         );
 
-        const pathD = multiPolygonToSvgPathD(scaledMp, 0, 0);
-        const cutInnerSvg = `<path d="${pathD}"/>`;
+        const pathD =
+          includeLoop
+            ? (() => {
+                // Weld hanging eyelet AFTER scaling to physical heightIn so hole diameter is exact!
+                let minY = Infinity;
+                for (const poly of scaledMp) {
+                  for (const ring of poly) {
+                    for (const [, y] of ring) {
+                      if (y < minY) minY = y;
+                    }
+                  }
+                }
+                let sumX = 0;
+                let countX = 0;
+                for (const poly of scaledMp) {
+                  for (const ring of poly) {
+                    for (const [x, y] of ring) {
+                      if (y <= minY + 1.5) {
+                        sumX += x;
+                        countX++;
+                      }
+                    }
+                  }
+                }
+                const topX = countX > 0 ? sumX / countX : finalWpt * 0.5;
+                const holeR = holeDiameterMm * 0.5 * PT_PER_MM;
+                const wallPt = 2.6 * PT_PER_MM;
+                const outerR = holeR + wallPt;
+                const loopCx = topX;
+                const loopCy = starStyle !== 'none' ? minY - holeR + 1.5 : minY - holeR - 1.0;
+
+                const withLoop = unionAllMultiPolygons([
+                  scaledMp,
+                  circleMultiPolygon(loopCx, loopCy, outerR, 40),
+                ]);
+                const finalBounds = getMultiPolygonBounds(withLoop);
+                const tx = -finalBounds.minX;
+                const ty = -finalBounds.minY;
+                return {
+                  pathD: multiPolygonToSvgPathD(withLoop, tx, ty),
+                  outW: finalBounds.width,
+                  outH: finalBounds.height,
+                  hole: { cx: loopCx + tx, cy: loopCy + ty, r: holeR },
+                };
+              })()
+            : {
+                pathD: multiPolygonToSvgPathD(scaledMp, 0, 0),
+                outW: finalWpt,
+                outH: finalHpt,
+                hole: null,
+              };
+
+        const holeCutSvg = pathD.hole
+          ? `<circle cx="${pathD.hole.cx.toFixed(2)}" cy="${pathD.hole.cy.toFixed(
+              2
+            )}" r="${pathD.hole.r.toFixed(2)}"/>`
+          : '';
+        const cutInnerSvg = `<path d="${pathD.pathD}"/>${holeCutSvg}`;
 
         const packed = buildC180SheetSvg(
           [
             {
               label: 'Christmas Name Tree',
-              widthPt: finalWpt,
-              heightPt: finalHpt,
+              widthPt: pathD.outW,
+              heightPt: pathD.outH,
               engraveInnerSvg: '',
               cutInnerSvg,
             },
@@ -250,10 +370,11 @@ export default function ChristmasNameTreeGenerator() {
 
         // Realistic birch/acrylic cutout preview SVG (evenodd fill shows all letter holes & hollow star!)
         const pad = 12;
+        const previewStrokeW = Math.max(0.7, pathD.outH * 0.003);
         const woodSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-pad} ${-pad} ${(
-          finalWpt +
+          pathD.outW +
           pad * 2
-        ).toFixed(2)} ${(finalHpt + pad * 2).toFixed(2)}" width="100%" height="100%">
+        ).toFixed(2)} ${(pathD.outH + pad * 2).toFixed(2)}" width="100%" height="100%">
           <defs>
             <linearGradient id="birchWood" x1="0" y1="0" x2="1" y2="1">
               <stop offset="0%" stop-color="#f3dfc1"/>
@@ -261,10 +382,18 @@ export default function ChristmasNameTreeGenerator() {
               <stop offset="100%" stop-color="#d7b07c"/>
             </linearGradient>
           </defs>
-          <path d="${pathD}" fill="url(#birchWood)" fill-rule="evenodd" stroke="#854d0e" stroke-width="${Math.max(
-          0.7,
-          finalHpt * 0.003
-        ).toFixed(2)}" stroke-linejoin="round"/>
+          <path d="${pathD.pathD}" fill="url(#birchWood)" fill-rule="evenodd" stroke="#854d0e" stroke-width="${previewStrokeW.toFixed(
+          2
+        )}" stroke-linejoin="round"/>
+          ${
+            pathD.hole
+              ? `<circle cx="${pathD.hole.cx.toFixed(2)}" cy="${pathD.hole.cy.toFixed(
+                  2
+                )}" r="${pathD.hole.r.toFixed(
+                  2
+                )}" fill="#18181b" stroke="#854d0e" stroke-width="${previewStrokeW.toFixed(2)}"/>`
+              : ''
+          }
         </svg>`;
 
         if (runId !== runCounterRef.current) return;
@@ -279,7 +408,7 @@ export default function ChristmasNameTreeGenerator() {
     }, 180);
 
     return () => window.clearTimeout(timer);
-  }, [orderedRows, includeStar, yearText, fontId, extraFonts, heightIn, barThicknessMm]);
+  }, [orderedRows, starStyle, yearText, fontId, extraFonts, heightIn, barThicknessMm, includeLoop, holeDiameterMm]);
 
   const handleLoadWindowsFonts = async () => {
     setLoadingSysFonts(true);
@@ -352,15 +481,27 @@ export default function ChristmasNameTreeGenerator() {
                 />
                 <button
                   type="button"
-                  onClick={() => togglePet(r.id)}
-                  title="Toggle pet paw print next to this name"
+                  onClick={() => setRowPetType(r.id, 'dog')}
+                  title="Dog paw print"
                   className={`px-2 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 transition-colors ${
-                    r.isPet
+                    r.petType === 'dog'
                       ? 'bg-amber-500/20 border-amber-500 text-amber-300'
                       : 'bg-zinc-950 border-zinc-800 text-zinc-500 hover:text-zinc-300'
                   }`}
                 >
-                  <PawPrint className="w-3.5 h-3.5" />
+                  <Dog className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRowPetType(r.id, 'cat')}
+                  title="Cat paw print"
+                  className={`px-2 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 transition-colors ${
+                    r.petType === 'cat'
+                      ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                      : 'bg-zinc-950 border-zinc-800 text-zinc-500 hover:text-zinc-300'
+                  }`}
+                >
+                  <Cat className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
@@ -413,17 +554,25 @@ export default function ChristmasNameTreeGenerator() {
             />
           </div>
           <div className="flex flex-col justify-end">
-            <button
-              type="button"
-              onClick={() => setIncludeStar((v) => !v)}
-              className={`w-full py-1.5 px-2.5 rounded-lg text-xs font-semibold border transition-colors ${
-                includeStar
-                  ? 'bg-amber-500/20 border-amber-500 text-amber-300'
-                  : 'bg-zinc-950 border-zinc-800 text-zinc-400'
-              }`}
-            >
-              ★ Top Star: {includeStar ? 'ON' : 'OFF'}
-            </button>
+            <label className="block text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1">
+              Top Star
+            </label>
+            <div className="grid grid-cols-3 gap-1">
+              {(['hollow', 'solid', 'none'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStarStyle(st)}
+                  className={`py-1.5 px-1.5 rounded-lg text-[11px] font-semibold capitalize border transition-colors ${
+                    starStyle === st
+                      ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                      : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {st === 'none' ? 'Off' : st}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -540,6 +689,16 @@ export default function ChristmasNameTreeGenerator() {
               className="w-full accent-amber-500 mt-2"
             />
           </div>
+        </div>
+
+        <div className="pt-1 border-t border-zinc-800">
+          <HangingHoleSlider
+            enabled={includeLoop}
+            onEnabledChange={setIncludeLoop}
+            holeDiameterMm={holeDiameterMm}
+            onHoleDiameterMmChange={setHoleDiameterMm}
+            checkboxLabel="Top Hanging Loop"
+          />
         </div>
 
         {/* Download */}

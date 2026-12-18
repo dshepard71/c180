@@ -154,6 +154,309 @@ export function textToMultiPolygonPt(
   };
 }
 
+export interface WeldedTextOptions {
+  /** Automatically slide disconnected letters (especially leading capital) into contact without squashing connected letters */
+  autoConnectLetters?: boolean;
+  /** Automatically drop floating i/j dots downward until they fuse with their stem */
+  dropFloatingDots?: boolean;
+  /** Manual horizontal nudge in pt applied ONLY to the first letter (+ moves closer/right, - moves left) */
+  firstLetterNudgePt?: number;
+}
+
+function translateMp(mp: MultiPolygon, dx: number, dy: number): MultiPolygon {
+  if (dx === 0 && dy === 0) return mp;
+  return mp.map((poly) =>
+    poly.map((ring) => ring.map(([x, y]): [number, number] => [x + dx, y + dy]))
+  );
+}
+
+function mpsTouch(a: MultiPolygon, b: MultiPolygon): boolean {
+  if (a.length === 0 || b.length === 0) return false;
+  const ba = getMultiPolygonBounds(a);
+  const bb = getMultiPolygonBounds(b);
+  if (ba.maxX < bb.minX || bb.maxX < ba.minX || ba.maxY < bb.minY || bb.maxY < ba.minY) {
+    return false;
+  }
+  return unionAllMultiPolygons([a, b]).length < a.length + b.length;
+}
+
+/**
+ * Convert text into a boolean-welded MultiPolygon centered at (cx, cy).
+ * Converts each glyph independently first so overlapping cursive letters fuse cleanly
+ * without XOR-carving holes at letter overlaps, and optionally drops floating i/j dots
+ * and slides disconnected letters (such as leading capitals) into contact.
+ */
+export function weldedTextToMultiPolygonPt(
+  font: opentype.Font,
+  text: string,
+  cx: number,
+  cy: number,
+  fontSizePt: number,
+  letterSpacingPt = 0,
+  options: WeldedTextOptions = {}
+): {
+  mp: MultiPolygon;
+  widthPt: number;
+  heightPt: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  pieceCount: number;
+} {
+  const clean = text.trim();
+  if (!clean) {
+    return { mp: [], widthPt: 0, heightPt: 0, minX: cx, maxX: cx, minY: cy, maxY: cy, pieceCount: 0 };
+  }
+
+  const scale = fontSizePt / font.unitsPerEm;
+  const glyphs = font.stringToGlyphs(clean);
+  const entries: { mp: MultiPolygon; precededBySpace: boolean }[] = [];
+
+  let cursorX = 0;
+  let sawSpace = false;
+  for (let i = 0; i < glyphs.length; i++) {
+    const g = glyphs[i];
+    const gPath = g.getPath(cursorX, 0, fontSizePt);
+    const mp = opentypePathToMultiPolygonPt(gPath);
+    if (mp.length > 0) {
+      entries.push({ mp, precededBySpace: sawSpace });
+      sawSpace = false;
+    } else {
+      sawSpace = true;
+    }
+
+    let adv = (g.advanceWidth ?? font.unitsPerEm * 0.5) * scale;
+    if (i < glyphs.length - 1) {
+      adv += font.getKerningValue(g, glyphs[i + 1]) * scale;
+      adv += letterSpacingPt;
+    }
+    cursorX += adv;
+  }
+
+  if (entries.length === 0) {
+    return { mp: [], widthPt: 0, heightPt: 0, minX: cx, maxX: cx, minY: cy, maxY: cy, pieceCount: 0 };
+  }
+
+  // Pass 1: Drop floating i/j dots downward until they weld with their stem
+  if (options.dropFloatingDots) {
+    const dotOverlapPt = Math.max(1.2, fontSizePt * 0.032);
+    for (const entry of entries) {
+      if (entry.mp.length <= 1) continue;
+
+      let stemIdx = 0;
+      let maxArea = -1;
+      for (let i = 0; i < entry.mp.length; i++) {
+        const b = getMultiPolygonBounds([entry.mp[i]]);
+        const area = b.width * b.height;
+        if (area > maxArea) {
+          maxArea = area;
+          stemIdx = i;
+        }
+      }
+
+      const stemPoly = entry.mp[stemIdx];
+      const sb = getMultiPolygonBounds([stemPoly]);
+      const tipThresholdY = sb.minY + Math.max(1.5, fontSizePt * 0.04);
+      let tipSumX = 0;
+      let tipCount = 0;
+      for (const ring of stemPoly) {
+        for (const [vx, vy] of ring) {
+          if (vy <= tipThresholdY) {
+            tipSumX += vx;
+            tipCount++;
+          }
+        }
+      }
+      const tipX = tipCount > 0 ? tipSumX / tipCount : (sb.minX + sb.maxX) * 0.5;
+
+      let merged: MultiPolygon = [stemPoly];
+      for (let i = 0; i < entry.mp.length; i++) {
+        if (i === stemIdx) continue;
+        const p = entry.mp[i];
+        const pb = getMultiPolygonBounds([p]);
+        if (pb.maxY <= sb.minY + 1.5 && pb.height < sb.height * 0.55) {
+          const dotCx = (pb.minX + pb.maxX) * 0.5;
+          let dy = Math.max(0, sb.minY - pb.maxY) + dotOverlapPt;
+          let dx = 0;
+          let step = 0;
+          while (step < 6 && !mpsTouch(merged, translateMp([p], dx, dy))) {
+            step++;
+            dy += dotOverlapPt * 0.75;
+            dx += ((tipX - dotCx) * 0.65) / 6;
+          }
+          merged = unionAllMultiPolygons([merged, translateMp([p], dx, dy)]);
+        } else {
+          merged = unionAllMultiPolygons([merged, [p]]);
+        }
+      }
+      entry.mp = merged;
+    }
+  }
+
+  // Pass 2: Auto-connect disconnected letters (especially leading capital) + manual 1st-letter nudge
+  const overlapPt = Math.max(1.2, fontSizePt * 0.03);
+  const stepPt = Math.max(0.8, fontSizePt * 0.025);
+  const maxSlidePt = fontSizePt * 0.45;
+
+  if (options.autoConnectLetters && entries.length > 1 && !entries[1].precededBySpace) {
+    if (!mpsTouch(entries[0].mp, entries[1].mp)) {
+      const b0 = getMultiPolygonBounds(entries[0].mp);
+      const b1 = getMultiPolygonBounds(entries[1].mp);
+      let shift = Math.max(0, b1.minX - b0.maxX);
+      while (shift <= maxSlidePt && !mpsTouch(translateMp(entries[0].mp, shift, 0), entries[1].mp)) {
+        shift += stepPt;
+      }
+      if (shift <= maxSlidePt) {
+        entries[0].mp = translateMp(entries[0].mp, shift + overlapPt, 0);
+      }
+    }
+  }
+
+  if (entries.length > 1 && options.firstLetterNudgePt) {
+    entries[0].mp = translateMp(entries[0].mp, options.firstLetterNudgePt, 0);
+  }
+
+  if (options.autoConnectLetters && entries.length > 2) {
+    let acc: MultiPolygon = entries[1].precededBySpace
+      ? entries[1].mp
+      : unionAllMultiPolygons([entries[0].mp, entries[1].mp]);
+
+    for (let k = 2; k < entries.length; k++) {
+      if (entries[k].precededBySpace) {
+        acc = entries[k].mp;
+        continue;
+      }
+      if (!mpsTouch(acc, entries[k].mp)) {
+        const bAcc = getMultiPolygonBounds(acc);
+        const bk = getMultiPolygonBounds(entries[k].mp);
+        let shift = Math.max(0, bk.minX - bAcc.maxX);
+        while (shift <= maxSlidePt && !mpsTouch(acc, translateMp(entries[k].mp, -shift, 0))) {
+          shift += stepPt;
+        }
+        if (shift <= maxSlidePt) {
+          const totalShift = -(shift + overlapPt);
+          for (let j = k; j < entries.length; j++) {
+            entries[j].mp = translateMp(entries[j].mp, totalShift, 0);
+          }
+        }
+      }
+      acc = unionAllMultiPolygons([acc, entries[k].mp]);
+    }
+  }
+
+  const weldedRaw = unionAllMultiPolygons(entries.map((e) => e.mp));
+  const b = getMultiPolygonBounds(weldedRaw);
+  const curCx = (b.minX + b.maxX) * 0.5;
+  const curCy = (b.minY + b.maxY) * 0.5;
+  const dx = cx - curCx;
+  const dy = cy - curCy;
+
+  const shifted = translateMp(weldedRaw, dx, dy);
+
+  return {
+    mp: shifted,
+    widthPt: b.width,
+    heightPt: b.height,
+    minX: cx - b.width * 0.5,
+    maxX: cx + b.width * 0.5,
+    minY: cy - b.height * 0.5,
+    maxY: cy + b.height * 0.5,
+    pieceCount: shifted.length,
+  };
+}
+
+/**
+ * Rotate a MultiPolygon 90 degrees clockwise around (cx, cy).
+ */
+export function rotateMultiPolygon90CW(mp: MultiPolygon, cx: number, cy: number): MultiPolygon {
+  return mp.map((poly) =>
+    poly.map((ring) =>
+      ring.map(([x, y]): [number, number] => [cx - (y - cy), cy + (x - cx)])
+    )
+  );
+}
+
+export function getCowTagHoleCenter(w: number): { cx: number; cy: number } {
+  const neckR = w * 0.18;
+  return { cx: w * 0.5, cy: neckR * 0.96 };
+}
+
+/**
+ * Authentic livestock / farmhouse ear-tag silhouette in [0..w, 0..h].
+ */
+export function cowTagMultiPolygon(w: number, h: number): MultiPolygon {
+  const neckR = w * 0.18;
+  const leftNeckX = w * 0.5 - neckR;
+  const rightNeckX = w * 0.5 + neckR;
+  const neckEndY = h * 0.21;
+  const shoulderEndY = h * 0.42;
+  const bottomR = w * 0.095;
+
+  const ring: Ring = [];
+  const capSegs = 24;
+  for (let i = 0; i <= capSegs; i++) {
+    const a = Math.PI + (Math.PI * i) / capSegs;
+    ring.push([w * 0.5 + Math.cos(a) * neckR, neckR + Math.sin(a) * neckR]);
+  }
+
+  ring.push([rightNeckX, neckEndY]);
+
+  const cubic = (
+    p0: [number, number],
+    p1: [number, number],
+    p2: [number, number],
+    p3: [number, number],
+    steps = 18
+  ) => {
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const mt = 1 - t;
+      const x =
+        mt * mt * mt * p0[0] +
+        3 * mt * mt * t * p1[0] +
+        3 * mt * t * t * p2[0] +
+        t * t * t * p3[0];
+      const y =
+        mt * mt * mt * p0[1] +
+        3 * mt * mt * t * p1[1] +
+        3 * mt * t * t * p2[1] +
+        t * t * t * p3[1];
+      ring.push([x, y]);
+    }
+  };
+
+  cubic(
+    [rightNeckX, neckEndY],
+    [rightNeckX, neckEndY + (shoulderEndY - neckEndY) * 0.46],
+    [w, neckEndY + (shoulderEndY - neckEndY) * 0.34],
+    [w, shoulderEndY]
+  );
+
+  ring.push([w, h - bottomR]);
+  const cornerSegs = 10;
+  for (let i = 1; i <= cornerSegs; i++) {
+    const a = (Math.PI * 0.5 * i) / cornerSegs;
+    ring.push([w - bottomR + Math.cos(a) * bottomR, h - bottomR + Math.sin(a) * bottomR]);
+  }
+  ring.push([bottomR, h]);
+  for (let i = 1; i <= cornerSegs; i++) {
+    const a = Math.PI * 0.5 + (Math.PI * 0.5 * i) / cornerSegs;
+    ring.push([bottomR + Math.cos(a) * bottomR, h - bottomR + Math.sin(a) * bottomR]);
+  }
+  ring.push([0, shoulderEndY]);
+
+  cubic(
+    [0, shoulderEndY],
+    [0, neckEndY + (shoulderEndY - neckEndY) * 0.34],
+    [leftNeckX, neckEndY + (shoulderEndY - neckEndY) * 0.46],
+    [leftNeckX, neckEndY]
+  );
+
+  ring.push(ring[0]);
+  return [[ring]];
+}
+
 export function rectMultiPolygon(x: number, y: number, w: number, h: number): MultiPolygon {
   const ring: Ring = [
     [x, y],
@@ -239,9 +542,9 @@ export function starMultiPolygon(cx: number, cy: number, outerR: number, innerR:
  * Hollow 5-point star outline (for tying twine through the top of a Christmas Name Tree).
  */
 export function hollowStarMultiPolygon(cx: number, cy: number, outerR: number, wallThickness: number): MultiPolygon {
-  const outer = starMultiPolygon(cx, cy, outerR, outerR * 0.44);
-  const innerOuterR = Math.max(2, outerR - wallThickness * 1.65);
-  const inner = starMultiPolygon(cx, cy, innerOuterR, innerOuterR * 0.44);
+  const outer = starMultiPolygon(cx, cy, outerR, outerR * 0.46);
+  const innerOuterR = Math.max(2, Math.min(outerR * 0.52, outerR - wallThickness * 2.55));
+  const inner = starMultiPolygon(cx, cy, innerOuterR, innerOuterR * 0.46);
   return polygonClipping.difference(outer, inner);
 }
 
@@ -267,6 +570,48 @@ export function pawPrintCutoutMultiPolygon(cx: number, cy: number, sizePt: numbe
   const innerT2 = ellipseMultiPolygon(cx - 10 * s, cy - 26 * s, 6.2 * s, 9.5 * s, -0.1, 20);
   const innerT3 = ellipseMultiPolygon(cx + 10 * s, cy - 26 * s, 6.2 * s, 9.5 * s, 0.1, 20);
   const innerT4 = ellipseMultiPolygon(cx + 28 * s, cy - 10 * s, 6.2 * s, 9 * s, 0.32, 20);
+
+  return polygonClipping.difference(solidOuter, innerPad, innerT1, innerT2, innerT3, innerT4);
+}
+
+/**
+ * Laser-cutout cat paw print silhouette (tri-lobed kitty pad + 4 sleeker, arched toe beans).
+ */
+export function catPawCutoutMultiPolygon(cx: number, cy: number, sizePt: number): MultiPolygon {
+  const s = sizePt / 100;
+  // Tri-lobed kitty main pad (center mound + two lower side lobes)
+  const padTop = circleMultiPolygon(cx, cy + 12 * s, 17.5 * s, 26);
+  const padL = circleMultiPolygon(cx - 12 * s, cy + 23 * s, 14.5 * s, 24);
+  const padR = circleMultiPolygon(cx + 12 * s, cy + 23 * s, 14.5 * s, 24);
+  // 4 daintier, sleeker cat toe beans in a tighter, higher arch
+  const outerT1 = ellipseMultiPolygon(cx - 24 * s, cy - 6 * s, 10.5 * s, 14.5 * s, -0.24, 24);
+  const outerT2 = ellipseMultiPolygon(cx - 9 * s, cy - 26 * s, 10.5 * s, 15.5 * s, -0.07, 24);
+  const outerT3 = ellipseMultiPolygon(cx + 9 * s, cy - 26 * s, 10.5 * s, 15.5 * s, 0.07, 24);
+  const outerT4 = ellipseMultiPolygon(cx + 24 * s, cy - 6 * s, 10.5 * s, 14.5 * s, 0.24, 24);
+  // Reinforcing bridge fusing all 4 toes cleanly to the tri-lobed pad
+  const bridge = circleMultiPolygon(cx, cy - 2 * s, 19.5 * s, 28);
+
+  const solidOuter = polygonClipping.union(
+    padTop,
+    padL,
+    padR,
+    outerT1,
+    outerT2,
+    outerT3,
+    outerT4,
+    bridge
+  );
+
+  // Inner tri-lobed pad cutout + 4 dainty toe-bean cutouts
+  const innerPad = polygonClipping.union(
+    circleMultiPolygon(cx, cy + 12 * s, 9.5 * s, 22),
+    circleMultiPolygon(cx - 9.5 * s, cy + 21 * s, 7.2 * s, 20),
+    circleMultiPolygon(cx + 9.5 * s, cy + 21 * s, 7.2 * s, 20)
+  );
+  const innerT1 = ellipseMultiPolygon(cx - 24 * s, cy - 6 * s, 4.8 * s, 7.8 * s, -0.24, 20);
+  const innerT2 = ellipseMultiPolygon(cx - 9 * s, cy - 26 * s, 4.8 * s, 8.6 * s, -0.07, 20);
+  const innerT3 = ellipseMultiPolygon(cx + 9 * s, cy - 26 * s, 4.8 * s, 8.6 * s, 0.07, 20);
+  const innerT4 = ellipseMultiPolygon(cx + 24 * s, cy - 6 * s, 4.8 * s, 7.8 * s, 0.24, 20);
 
   return polygonClipping.difference(solidOuter, innerPad, innerT1, innerT2, innerT3, innerT4);
 }
