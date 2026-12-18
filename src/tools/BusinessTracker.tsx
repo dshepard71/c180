@@ -100,6 +100,8 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
   const resolveSaleTarget = (selectedId: string) => {
     if (selectedId === 'direct-me') return { eventId: '', marketLocation: 'Custom Orders - ME' };
     if (selectedId === 'direct-nh') return { eventId: '', marketLocation: 'Custom Orders - NH' };
+    if (selectedId === 'direct-shipped')
+      return { eventId: '', marketLocation: 'Custom Orders - Out-of-State (Shipped)' };
     const ev = eventMap.get(selectedId);
     return { eventId: selectedId, marketLocation: ev?.name || 'Direct Sale' };
   };
@@ -987,6 +989,7 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                   >
                     <option value="direct-me">Direct / Custom Order (ME — 5.5% Tax)</option>
                     <option value="direct-nh">Direct / Custom Order (NH — No Tax)</option>
+                    <option value="direct-shipped">Direct / Shipped Out-of-State (No ME Tax)</option>
                     <option value="">Direct / Unassigned</option>
                     {data.events.map((ev) => (
                       <option key={ev.id} value={ev.id}>
@@ -1178,6 +1181,8 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                         ? 'direct-me'
                         : s.marketLocation === 'Custom Orders - NH'
                         ? 'direct-nh'
+                        : s.marketLocation === 'Custom Orders - Out-of-State (Shipped)'
+                        ? 'direct-shipped'
                         : s.marketLocation && s.marketLocation !== 'Direct Sale'
                         ? '__custom__'
                         : '';
@@ -1208,6 +1213,7 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                             )}
                             <option value="direct-me">Custom Orders - ME (5.5%)</option>
                             <option value="direct-nh">Custom Orders - NH (No Tax)</option>
+                            <option value="direct-shipped">Custom Orders - Shipped Out-of-State (No Tax)</option>
                             <option value="">Direct / Unassigned</option>
                             {data.events.map((ev) => (
                               <option key={ev.id} value={ev.id}>

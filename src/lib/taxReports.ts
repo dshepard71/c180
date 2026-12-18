@@ -5,9 +5,10 @@ function fmtMoney(n: number): string {
   return `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-function resolveState(ev: ShopEvent | undefined, fallbackText: string): 'ME' | 'NH' | 'Unassigned' {
+function resolveState(ev: ShopEvent | undefined, fallbackText: string): 'ME' | 'NH' | 'Out-of-State' | 'Unassigned' {
   if (ev?.state === 'ME') return 'ME';
   if (ev?.state === 'NH') return 'NH';
+  if (/out-of-state|shipped/i.test(fallbackText)) return 'Out-of-State';
   if (/\bNH\b|North Conway/i.test(fallbackText)) return 'NH';
   if (/\bME\b|Fryeburg|Brownfield|Lovell|Sacopee|Sacoppee/i.test(fallbackText)) return 'ME';
   return 'Unassigned';
@@ -42,6 +43,7 @@ export function buildYearTaxSummary(data: BusinessData, year: string) {
   let grossSales = 0;
   let meSales = 0;
   let nhSales = 0;
+  let shippedSales = 0;
   let otherStateSales = 0;
   const salesByPayment = new Map<string, number>();
 
@@ -50,6 +52,7 @@ export function buildYearTaxSummary(data: BusinessData, year: string) {
     const st = resolveState(eventMap.get(s.eventId), `${s.marketLocation} ${s.eventId}`);
     if (st === 'ME') meSales += s.price;
     else if (st === 'NH') nhSales += s.price;
+    else if (st === 'Out-of-State') shippedSales += s.price;
     else otherStateSales += s.price;
 
     const pm = s.paymentMethod || 'Other';
@@ -80,6 +83,7 @@ export function buildYearTaxSummary(data: BusinessData, year: string) {
     grossSales,
     meSales,
     nhSales,
+    shippedSales,
     otherStateSales,
     estMeTax: meSales * 0.055,
     salesByPayment: Array.from(salesByPayment.entries()).sort((a, b) => b[1] - a[1]),
@@ -113,6 +117,9 @@ export function exportCleanSalesTaxCsv(data: BusinessData, year: string) {
   rows.push(['SUMMARY', 'Maine Taxable Sales (ME)', 'ME', '', '', '', sum.meSales.toFixed(2)]);
   rows.push(['SUMMARY', 'Est. Maine Sales Tax (5.5%)', 'ME', '', '', '', sum.estMeTax.toFixed(2)]);
   rows.push(['SUMMARY', 'New Hampshire Non-Taxable Sales (NH)', 'NH', '', '', '', sum.nhSales.toFixed(2)]);
+  if (sum.shippedSales > 0) {
+    rows.push(['SUMMARY', 'Out-of-State Shipped Sales (No ME Tax)', 'Out-of-State', '', '', '', sum.shippedSales.toFixed(2)]);
+  }
   if (sum.otherStateSales > 0) {
     rows.push(['SUMMARY', 'Unassigned State Sales', '', '', '', '', sum.otherStateSales.toFixed(2)]);
   }
@@ -282,6 +289,7 @@ export function openPrintableTaxReport(data: BusinessData, year: string) {
           <tr><td>Maine (5.5% Taxable)</td><td class="num">${fmtMoney(sum.meSales)}</td></tr>
           <tr><td>Est. Maine Sales Tax Due (5.5%)</td><td class="num">${fmtMoney(sum.estMeTax)}</td></tr>
           <tr><td>New Hampshire (0% Non-Taxable)</td><td class="num">${fmtMoney(sum.nhSales)}</td></tr>
+          ${sum.shippedSales > 0 ? `<tr><td>Out-of-State / Shipped (0% Non-Taxable in ME)</td><td class="num">${fmtMoney(sum.shippedSales)}</td></tr>` : ''}
           ${sum.otherStateSales > 0 ? `<tr><td>Unassigned State</td><td class="num">${fmtMoney(sum.otherStateSales)}</td></tr>` : ''}
           <tr class="total"><td>Total Gross Sales (${sum.sales.length} sales)</td><td class="num">${fmtMoney(sum.grossSales)}</td></tr>
         </tbody>

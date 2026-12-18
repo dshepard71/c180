@@ -63,7 +63,7 @@ interface OrderTrackerProps {
   orders: ShopOrder[];
   setOrders: React.Dispatch<React.SetStateAction<ShopOrder[]>>;
   onEditOrderQuote: (order: ShopOrder) => void;
-  onLogOrderAsSale?: (order: ShopOrder, state: 'ME' | 'NH', paymentMethod: string) => void;
+  onLogOrderAsSale?: (order: ShopOrder, state: 'ME' | 'NH' | 'SHIPPED', paymentMethod: string) => void;
   quoteRequests?: QuoteRequest[];
   onConvertQuoteRequest?: (req: QuoteRequest, openInQuoteCalculator?: boolean) => void;
   onDismissQuoteRequest?: (id: string) => void;
@@ -756,6 +756,14 @@ export default function OrderTracker({
                                 title="Log this order into Sales as New Hampshire non-taxable (Custom Orders - NH, $0 tax)"
                               >
                                 + Sale (NH)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onLogOrderAsSale(o, 'SHIPPED', orderPayMethods[o.id] || 'Cash')}
+                                className="px-2 py-1 hover:bg-emerald-500/25 border-l border-emerald-500/40 text-xs text-amber-300 font-medium cursor-pointer"
+                                title="Log this order into Sales as Out-of-State Shipped ($0 ME tax)"
+                              >
+                                + Shipped
                               </button>
                             </div>
                           )}

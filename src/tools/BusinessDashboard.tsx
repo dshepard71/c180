@@ -97,19 +97,25 @@ export default function BusinessDashboard({
 
   let meSales = 0;
   let nhSales = 0;
+  let shippedSales = 0;
   let cashSales = 0;
   let venmoSales = 0;
   for (const s of filteredSales) {
     const ev = eventMap.get(s.eventId);
+    const label = `${s.marketLocation} ${s.eventId}`;
+    const isShipped = !ev?.state && /out-of-state|shipped/i.test(label);
     const state =
       ev?.state ||
-      (/\bNH\b|North Conway/i.test(`${s.marketLocation} ${s.eventId}`)
+      (isShipped
+        ? 'SHIPPED'
+        : /\bNH\b|North Conway/i.test(label)
         ? 'NH'
-        : /\bME\b|Fryeburg|Brownfield|Lovell|Sacopee|Sacoppee/i.test(`${s.marketLocation} ${s.eventId}`)
+        : /\bME\b|Fryeburg|Brownfield|Lovell|Sacopee|Sacoppee/i.test(label)
         ? 'ME'
         : '');
     if (state === 'ME') meSales += s.price;
     else if (state === 'NH') nhSales += s.price;
+    else if (state === 'SHIPPED') shippedSales += s.price;
 
     if (/venmo/i.test(s.paymentMethod)) venmoSales += s.price;
     else if (/cash/i.test(s.paymentMethod)) cashSales += s.price;
@@ -340,6 +346,11 @@ export default function BusinessDashboard({
               <span>
                 NH (0%): <strong className="text-zinc-200">${nhSales.toFixed(0)}</strong>
               </span>
+              {shippedSales > 0 && (
+                <span>
+                  Shipped (0%): <strong className="text-zinc-200">${shippedSales.toFixed(0)}</strong>
+                </span>
+              )}
             </div>
             <div className="text-[10px] text-zinc-500">
               Cash: ${cashSales.toFixed(0)} • Venmo: ${venmoSales.toFixed(0)}

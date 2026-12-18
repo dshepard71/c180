@@ -244,7 +244,7 @@ export default function App() {
     setActiveTool('quote');
   };
 
-  const handleLogOrderAsSale = (order: ShopOrder, state: 'ME' | 'NH', paymentMethod = 'Cash') => {
+  const handleLogOrderAsSale = (order: ShopOrder, state: 'ME' | 'NH' | 'SHIPPED', paymentMethod = 'Cash') => {
     const today = new Date().toISOString().slice(0, 10);
     setBusinessData((prev) => ({
       ...prev,
@@ -253,7 +253,8 @@ export default function App() {
           id: `sale-ord-${Date.now()}`,
           date: today,
           eventId: '',
-          marketLocation: `Custom Orders - ${state}`,
+          marketLocation:
+            state === 'SHIPPED' ? 'Custom Orders - Out-of-State (Shipped)' : `Custom Orders - ${state}`,
           itemDescription: `${order.title} (${order.customerName})`,
           category:
             order.category === 'Furniture Build'
