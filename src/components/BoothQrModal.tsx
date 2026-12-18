@@ -162,7 +162,7 @@ export default function BoothQrModal({ onClose }: BoothQrModalProps) {
             </div>
           </div>
           <div class="bag-care">
-            <strong>Quick Wood Care:</strong> Wipe clean with a damp cloth and dry right away (never soak or dishwasher). Refresh boards or spoons occasionally with food-safe mineral oil or beeswax balm.
+            <strong>Quick Wood Care:</strong> Wipe clean with a damp cloth and dry right away (never soak or dishwasher). Refresh cutting boards or wood pieces occasionally with a food-safe 50/50 mix of tung oil and citrus solvent.
           </div>
           <div class="bag-qr-row">
             <div class="bag-qr">${revSvg}</div>
@@ -436,8 +436,9 @@ export default function BoothQrModal({ onClose }: BoothQrModalProps) {
                       </div>
                     </div>
                     <div className="text-[10px] text-[#4A3628] bg-[#FAF4EA] border border-[#EFE6D6] rounded-lg p-2">
-                      <strong>Quick Wood Care:</strong> Wipe clean with a damp cloth &amp; dry right away. Refresh
-                      cutting boards occasionally with food-safe mineral oil.
+                      <strong>Quick Wood Care:</strong> Wipe clean with a damp cloth &amp; dry right away (never soak or
+                      dishwasher). Refresh cutting boards or wood pieces occasionally with a food-safe 50/50 mix of tung
+                      oil and citrus solvent.
                     </div>
                     <div className="flex items-center gap-2.5">
                       <div

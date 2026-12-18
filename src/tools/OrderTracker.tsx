@@ -15,6 +15,8 @@ import {
   Copy,
   Sparkles,
   X,
+  MessageSquare,
+  Check,
 } from 'lucide-react';
 import {
   ORDER_CATEGORIES,
@@ -84,6 +86,7 @@ export default function OrderTracker({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [orderPayMethods, setOrderPayMethods] = useState<Record<string, string>>({});
   const [lightboxPhoto, setLightboxPhoto] = useState<{ url: string; title: string; subtitle?: string } | null>(null);
+  const [copiedReplyId, setCopiedReplyId] = useState<string | null>(null);
 
   const [recipes, setRecipes] = useState<FinishRecipe[]>(() => {
     try {
@@ -150,6 +153,47 @@ export default function OrderTracker({
     };
     setOrders((prev) => [copy, ...prev]);
     setEditingId(copy.id);
+  };
+
+  const handleCopyReply = (o: ShopOrder) => {
+    const firstName = (o.customerName || 'there').trim().split(/\s+/)[0];
+    const itemDesc = `${o.title}${o.dimensions ? ` (${o.dimensions})` : ''}`;
+    const total = o.totalPrice || 0;
+    const paid = o.depositPaid || 0;
+    const bal = Math.max(0, total - paid);
+    const depositSuggested = o.quoteSnapshot?.depositPct
+      ? Math.round((total * o.quoteSnapshot.depositPct) / 100)
+      : Math.round(total * 0.5);
+
+    let msg = '';
+    if (o.status === 'Ready') {
+      msg = `Hi ${firstName}! Good news — your ${itemDesc} is finished and ready!${
+        bal > 0 ? ` Remaining balance due is $${bal.toLocaleString()}.` : ''
+      } Let me know what day/time works best to pick it up in Brownfield (or let's coordinate shipping). Thanks! — Shep's Custom Woodworks`;
+    } else if (o.status === 'Completed') {
+      msg = `Hi ${firstName}! Thank you again for supporting Shep's Custom Woodworks with your ${itemDesc}. If you get a moment, we'd love a quick review (or even a photo of it in place!) at https://shepscw.web.app/#reviews — thanks so much!`;
+    } else {
+      const pricePart =
+        total > 0
+          ? ` Total comes to $${total.toLocaleString()}${
+              paid === 0 && depositSuggested > 0
+                ? ` ($${depositSuggested.toLocaleString()} deposit to get started)`
+                : bal > 0
+                ? ` ($${bal.toLocaleString()} balance)`
+                : ' (paid in full)'
+            }.`
+          : '';
+      const duePart = o.dueDate ? ` Looking at having it ready by ${o.dueDate}.` : '';
+      msg = `Hi ${firstName}! Thanks for reaching out to Shep's Custom Woodworks about your ${itemDesc}.${pricePart}${duePart} Let me know if that sounds good and if you'd like any changes!`;
+    }
+
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(msg).catch(() => {});
+    }
+    setCopiedReplyId(o.id);
+    window.setTimeout(() => {
+      setCopiedReplyId((cur) => (cur === o.id ? null : cur));
+    }, 2000);
   };
 
   const handlePrintInvoice = (o: ShopOrder) => {
@@ -593,7 +637,7 @@ export default function OrderTracker({
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <div className="text-right mr-2">
                             <div className="text-sm font-bold font-mono text-white flex items-center justify-end">
                               <DollarSign className="w-3.5 h-3.5 text-amber-400" />
@@ -635,6 +679,29 @@ export default function OrderTracker({
                           >
                             <Printer className="w-3.5 h-3.5 text-sky-400" />
                             {balance === 0 && (o.totalPrice || 0) > 0 ? 'Paid Receipt' : 'Invoice'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleCopyReply(o)}
+                            className={`px-2.5 py-1 rounded-lg border text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors ${
+                              copiedReplyId === o.id
+                                ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                                : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-100'
+                            }`}
+                            title="Copy a ready-to-paste Messenger / text reply for this customer"
+                          >
+                            {copiedReplyId === o.id ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" />
+                                Copied!
+                              </>
+                            ) : (
+                              <>
+                                <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
+                                Copy Reply
+                              </>
+                            )}
                           </button>
 
                           <button

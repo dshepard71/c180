@@ -1,4 +1,4 @@
-import React, { Suspense, useState, useEffect, useMemo } from 'react';
+import React, { Suspense, useState, useEffect, useMemo, useRef } from 'react';
 import {
   Sparkles,
   Hammer,
@@ -261,6 +261,25 @@ export default function PublicStorefront({
       };
     }
   }, [previewPortfolio]);
+
+  // If visitor lands directly on #reviews or #quote-section (e.g. from a QR code or Facebook link),
+  // wait for portfolio layout to settle, then scroll smoothly to that section (and open Leave a Review for #reviews).
+  const handledInitialHashRef = useRef(false);
+  useEffect(() => {
+    if (handledInitialHashRef.current || loadingPortfolio) return;
+    handledInitialHashRef.current = true;
+    const hash = (window.location.hash || '').toLowerCase();
+    if (hash === '#reviews' || hash === '#leave-review') {
+      setReviewFormOpen(true);
+      window.setTimeout(() => {
+        document.getElementById('reviews')?.scrollIntoView({ behavior: 'smooth' });
+      }, 120);
+    } else if (hash === '#quote-section') {
+      window.setTimeout(() => {
+        document.getElementById('quote-section')?.scrollIntoView({ behavior: 'smooth' });
+      }, 120);
+    }
+  }, [loadingPortfolio]);
 
   useEffect(() => {
     if (previewEvents) {
