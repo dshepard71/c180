@@ -239,15 +239,19 @@ export default function TaxCenterPanel({ data, taxYear }: TaxCenterPanelProps) {
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
                         p.filed
                           ? 'bg-emerald-500/20 border border-emerald-500/40 text-emerald-300'
-                          : p.status === 'overdue'
+                          : prefs.meRegistered && p.status === 'overdue'
                           ? 'bg-red-500/20 border border-red-500/40 text-red-300 hover:bg-red-500/30'
-                          : p.status === 'due-soon'
+                          : prefs.meRegistered && p.status === 'due-soon'
                           ? 'bg-amber-500/20 border border-amber-500/40 text-amber-300 hover:bg-amber-500/30'
                           : 'bg-zinc-800 border border-zinc-700 text-zinc-300 hover:bg-zinc-700'
                       }`}
                     >
                       {p.filed && <Check className="w-3 h-3" />}
-                      {p.filed ? 'Paid' : p.status === 'overdue' ? 'Overdue • Mark Paid' : 'Mark Paid'}
+                      {p.filed
+                        ? 'Paid'
+                        : prefs.meRegistered && p.status === 'overdue'
+                        ? 'Overdue • Mark Paid'
+                        : 'Mark Paid'}
                     </button>
                   </td>
                 </tr>

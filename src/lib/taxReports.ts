@@ -345,6 +345,7 @@ export function getNextDueMaineReminder(
   data: BusinessData,
   prefs: TaxPrefs = loadTaxPrefs()
 ): MaineSalesTaxPeriod | null {
+  if (!prefs.meRegistered) return null;
   const nowYear = new Date().getFullYear();
   const candidates = [
     ...buildMaineSalesTaxPeriods(data, String(nowYear - 1), prefs),
@@ -352,7 +353,7 @@ export function getNextDueMaineReminder(
   ];
   for (const p of candidates) {
     if (p.filed) continue;
-    if ((p.status === 'overdue' || p.status === 'due-soon') && (p.meGross > 0 || prefs.meRegistered)) {
+    if (p.status === 'overdue' || p.status === 'due-soon') {
       return p;
     }
   }
