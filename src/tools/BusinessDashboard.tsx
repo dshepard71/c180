@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   LayoutDashboard,
   DollarSign,
@@ -15,8 +15,10 @@ import {
   Store,
   Eye,
   QrCode,
+  Bell,
 } from 'lucide-react';
 import BoothQrModal from '../components/BoothQrModal';
+import { computeMaineSalesTax, getNextDueMaineReminder, loadTaxPrefs, type TaxPrefs } from '../lib/taxReports';
 import type { BusinessData, ShopEvent } from '../types/business';
 import type { ShopOrder } from '../types/shop';
 import type { DailySiteAnalytics } from '../lib/firebaseSync';
@@ -47,6 +49,15 @@ export default function BusinessDashboard({
 
   const [selectedYear, setSelectedYear] = useState<string>('All');
   const [qrModalOpen, setQrModalOpen] = useState<boolean>(false);
+  const [taxPrefs, setTaxPrefs] = useState<TaxPrefs>(() => loadTaxPrefs());
+
+  useEffect(() => {
+    const syncPrefs = () => setTaxPrefs(loadTaxPrefs());
+    window.addEventListener('shepscw-tax-prefs-changed', syncPrefs);
+    return () => window.removeEventListener('shepscw-tax-prefs-changed', syncPrefs);
+  }, []);
+
+  const maineReminder = useMemo(() => getNextDueMaineReminder(data, taxPrefs), [data, taxPrefs]);
 
   const eventMap = useMemo(() => {
     const m = new Map<string, ShopEvent>();
@@ -255,6 +266,36 @@ export default function BusinessDashboard({
           </div>
         </div>
 
+        {/* Maine Sales Tax Due / Reminder Strip */}
+        {maineReminder && (
+          <div
+            className={`p-3 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+              maineReminder.status === 'overdue'
+                ? 'bg-red-500/10 border-red-500/40 text-red-200'
+                : 'bg-amber-500/10 border-amber-500/40 text-amber-200'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <Bell className="w-4 h-4 shrink-0" />
+              <span>
+                <strong>
+                  {maineReminder.status === 'overdue' ? 'Overdue Maine Sales Tax:' : 'Maine Sales Tax Due Soon:'}{' '}
+                  {maineReminder.label}
+                </strong>{' '}
+                (Due {maineReminder.dueDate}) &bull; Est. due:{' '}
+                <strong className="font-mono">${maineReminder.meTaxDue.toFixed(2)}</strong>
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('business', 'import')}
+              className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold cursor-pointer"
+            >
+              Open Tax Center
+            </button>
+          </div>
+        )}
+
         {/* 1-Tap Mobile Quick Actions */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
           <button
@@ -391,8 +432,10 @@ export default function BusinessDashboard({
             </div>
             <div className="text-[11px] text-zinc-400 pt-1 border-t border-zinc-800/80 space-y-0.5">
               <div className="flex justify-between">
-                <span>Est. ME Sales Tax (5.5%)</span>
-                <span className="font-mono text-zinc-200">${(meSales * 0.055).toFixed(2)}</span>
+                <span>Est. ME Sales Tax ({taxPrefs.meTaxIncluded ? 'incl.' : '5.5%'})</span>
+                <span className="font-mono text-zinc-200">
+                  ${computeMaineSalesTax(meSales, taxPrefs.meTaxIncluded).taxDue.toFixed(2)}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span>Shop Assets ({data.assets.length})</span>

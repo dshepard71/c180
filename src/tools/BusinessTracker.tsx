@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import NumericInput from '../components/NumericInput';
 import { PhotoPickerButtons, PhotoPickerTrigger } from '../components/PhotoPicker';
+import TaxCenterPanel from '../components/TaxCenterPanel';
 import {
   DollarSign,
   Receipt,
@@ -2801,6 +2802,8 @@ export default function BusinessTracker({ data, setData, initialTab = 'sales' }:
                 </button>
               </div>
             </div>
+
+            <TaxCenterPanel data={data} taxYear={taxYear} />
           </div>
         )}
       </div>

@@ -1,6 +1,65 @@
 import type { BusinessData, ShopEvent } from '../types/business';
 import { downloadCsv } from './csvImporter';
 
+export type MaineFilingFrequency = 'quarterly' | 'semiannual' | 'annual' | 'monthly';
+
+export interface TaxPrefs {
+  meTaxIncluded: boolean;
+  meRegistered: boolean;
+  meFilingFreq: MaineFilingFrequency;
+  filedPeriods: string[];
+  fedBracketPct: number;
+  meIncomeTaxPct: number;
+  includeAssets179: boolean;
+}
+
+export const DEFAULT_TAX_PREFS: TaxPrefs = {
+  meTaxIncluded: true,
+  meRegistered: false,
+  meFilingFreq: 'quarterly',
+  filedPeriods: [],
+  fedBracketPct: 22,
+  meIncomeTaxPct: 7.15,
+  includeAssets179: false,
+};
+
+const TAX_PREFS_STORAGE_KEY = 'shepscw_tax_prefs_v1';
+
+export function loadTaxPrefs(): TaxPrefs {
+  try {
+    const raw = localStorage.getItem(TAX_PREFS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<TaxPrefs>;
+      return {
+        ...DEFAULT_TAX_PREFS,
+        ...parsed,
+        filedPeriods: Array.isArray(parsed.filedPeriods) ? parsed.filedPeriods : [],
+      };
+    }
+  } catch {
+    // ignore storage read errors
+  }
+  return DEFAULT_TAX_PREFS;
+}
+
+export function saveTaxPrefs(prefs: TaxPrefs): void {
+  try {
+    localStorage.setItem(TAX_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    window.dispatchEvent(new Event('shepscw-tax-prefs-changed'));
+  } catch {
+    // ignore storage write errors
+  }
+}
+
+export function computeMaineSalesTax(meGross: number, taxIncluded: boolean): { taxableSales: number; taxDue: number } {
+  if (meGross <= 0) return { taxableSales: 0, taxDue: 0 };
+  if (taxIncluded) {
+    const taxableSales = meGross / 1.055;
+    return { taxableSales, taxDue: meGross - taxableSales };
+  }
+  return { taxableSales: meGross, taxDue: meGross * 0.055 };
+}
+
 function fmtMoney(n: number): string {
   return `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
@@ -14,7 +73,73 @@ function resolveState(ev: ShopEvent | undefined, fallbackText: string): 'ME' | '
   return 'Unassigned';
 }
 
-export function buildYearTaxSummary(data: BusinessData, year: string) {
+export interface IncomeTaxEstimate {
+  salesTaxRemitted: number;
+  assetDeduction: number;
+  scheduleCNetProfit: number;
+  seTax: number;
+  halfSeDeduction: number;
+  qbiDeduction: number;
+  fedTaxable: number;
+  fedTax: number;
+  meIncomeTax: number;
+  totalEstimatedTax: number;
+  quarterlyEstimate: number;
+}
+
+export function computeIncomeTaxEstimate(
+  grossSales: number,
+  meTaxDue: number,
+  totalExpenses: number,
+  mileageDeduction: number,
+  totalAssets: number,
+  prefs: TaxPrefs
+): IncomeTaxEstimate {
+  const salesTaxRemitted = prefs.meTaxIncluded ? meTaxDue : 0;
+  const assetDeduction = prefs.includeAssets179 ? totalAssets : 0;
+  const scheduleCNetProfit = grossSales - salesTaxRemitted - totalExpenses - mileageDeduction - assetDeduction;
+
+  if (scheduleCNetProfit <= 0) {
+    return {
+      salesTaxRemitted,
+      assetDeduction,
+      scheduleCNetProfit,
+      seTax: 0,
+      halfSeDeduction: 0,
+      qbiDeduction: 0,
+      fedTaxable: 0,
+      fedTax: 0,
+      meIncomeTax: 0,
+      totalEstimatedTax: 0,
+      quarterlyEstimate: 0,
+    };
+  }
+
+  const seTax = scheduleCNetProfit >= 400 ? scheduleCNetProfit * 0.9235 * 0.153 : 0;
+  const halfSeDeduction = seTax / 2;
+  const profitAfterHalfSe = Math.max(0, scheduleCNetProfit - halfSeDeduction);
+  const qbiDeduction = profitAfterHalfSe * 0.2;
+  const fedTaxable = Math.max(0, profitAfterHalfSe - qbiDeduction);
+  const fedTax = fedTaxable * (prefs.fedBracketPct / 100);
+  const meIncomeTax = scheduleCNetProfit * (prefs.meIncomeTaxPct / 100);
+  const totalEstimatedTax = seTax + fedTax + meIncomeTax;
+
+  return {
+    salesTaxRemitted,
+    assetDeduction,
+    scheduleCNetProfit,
+    seTax,
+    halfSeDeduction,
+    qbiDeduction,
+    fedTaxable,
+    fedTax,
+    meIncomeTax,
+    totalEstimatedTax,
+    quarterlyEstimate: totalEstimatedTax / 4,
+  };
+}
+
+export function buildYearTaxSummary(data: BusinessData, year: string, prefs: TaxPrefs = loadTaxPrefs()) {
   const eventMap = new Map<string, ShopEvent>();
   for (const ev of data.events) eventMap.set(ev.id, ev);
 
@@ -70,8 +195,17 @@ export function buildYearTaxSummary(data: BusinessData, year: string) {
   const totalMiles = mileage.reduce((s, m) => s + m.miles, 0);
   const mileageDeduction = totalMiles * (data.irsMileageRate || 0.7);
   const totalAssets = assets.reduce((s, a) => s + a.purchasePrice, 0);
+  const { taxableSales: meTaxableSales, taxDue: estMeTax } = computeMaineSalesTax(meSales, prefs.meTaxIncluded);
   const netBeforeMileage = grossSales - totalExpenses;
-  const netAfterMileage = grossSales - totalExpenses - mileageDeduction;
+  const netAfterMileage = grossSales - (prefs.meTaxIncluded ? estMeTax : 0) - totalExpenses - mileageDeduction;
+  const incomeEstimate = computeIncomeTaxEstimate(
+    grossSales,
+    estMeTax,
+    totalExpenses,
+    mileageDeduction,
+    totalAssets,
+    prefs
+  );
 
   return {
     year,
@@ -82,10 +216,12 @@ export function buildYearTaxSummary(data: BusinessData, year: string) {
     assets,
     grossSales,
     meSales,
+    meTaxableSales,
+    meTaxIncluded: prefs.meTaxIncluded,
     nhSales,
     shippedSales,
     otherStateSales,
-    estMeTax: meSales * 0.055,
+    estMeTax,
     salesByPayment: Array.from(salesByPayment.entries()).sort((a, b) => b[1] - a[1]),
     totalExpenses,
     expensesByType: Array.from(expensesByType.entries()).sort((a, b) => b[1] - a[1]),
@@ -95,7 +231,132 @@ export function buildYearTaxSummary(data: BusinessData, year: string) {
     totalAssets,
     netBeforeMileage,
     netAfterMileage,
+    incomeEstimate,
+    prefs,
   };
+}
+
+export interface MaineSalesTaxPeriod {
+  id: string;
+  label: string;
+  startDate: string;
+  endDate: string;
+  dueDate: string;
+  grossSales: number;
+  meGross: number;
+  meTaxableSales: number;
+  meTaxDue: number;
+  exemptSales: number;
+  saleCount: number;
+  filed: boolean;
+  status: 'filed' | 'overdue' | 'due-soon' | 'open' | 'upcoming';
+}
+
+function getPeriodDefinitions(yearNum: number, freq: MaineFilingFrequency) {
+  const y = String(yearNum);
+  const nextY = String(yearNum + 1);
+  if (freq === 'annual') {
+    return [{ id: `${y}-ANN`, label: `Full Year ${y}`, startDate: `${y}-01-01`, endDate: `${y}-12-31`, dueDate: `${nextY}-01-15` }];
+  }
+  if (freq === 'semiannual') {
+    return [
+      { id: `${y}-H1`, label: `H1 ${y} (Jan–Jun)`, startDate: `${y}-01-01`, endDate: `${y}-06-30`, dueDate: `${y}-07-15` },
+      { id: `${y}-H2`, label: `H2 ${y} (Jul–Dec)`, startDate: `${y}-07-01`, endDate: `${y}-12-31`, dueDate: `${nextY}-01-15` },
+    ];
+  }
+  if (freq === 'monthly') {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return months.map((name, idx) => {
+      const m = idx + 1;
+      const mStr = String(m).padStart(2, '0');
+      const lastDay = new Date(yearNum, m, 0).getDate();
+      const dueYear = m === 12 ? yearNum + 1 : yearNum;
+      const dueMonth = m === 12 ? 1 : m + 1;
+      return {
+        id: `${y}-M${mStr}`,
+        label: `${name} ${y}`,
+        startDate: `${y}-${mStr}-01`,
+        endDate: `${y}-${mStr}-${String(lastDay).padStart(2, '0')}`,
+        dueDate: `${dueYear}-${String(dueMonth).padStart(2, '0')}-15`,
+      };
+    });
+  }
+  return [
+    { id: `${y}-Q1`, label: `Q1 ${y} (Jan–Mar)`, startDate: `${y}-01-01`, endDate: `${y}-03-31`, dueDate: `${y}-04-15` },
+    { id: `${y}-Q2`, label: `Q2 ${y} (Apr–Jun)`, startDate: `${y}-04-01`, endDate: `${y}-06-30`, dueDate: `${y}-07-15` },
+    { id: `${y}-Q3`, label: `Q3 ${y} (Jul–Sep)`, startDate: `${y}-07-01`, endDate: `${y}-09-30`, dueDate: `${y}-10-15` },
+    { id: `${y}-Q4`, label: `Q4 ${y} (Oct–Dec)`, startDate: `${y}-10-01`, endDate: `${y}-12-31`, dueDate: `${nextY}-01-15` },
+  ];
+}
+
+export function buildMaineSalesTaxPeriods(
+  data: BusinessData,
+  year: string,
+  prefs: TaxPrefs = loadTaxPrefs()
+): MaineSalesTaxPeriod[] {
+  const yearNum = /^\d{4}$/.test(year) ? Number(year) : new Date().getFullYear();
+  const defs = getPeriodDefinitions(yearNum, prefs.meFilingFreq);
+  const eventMap = new Map<string, ShopEvent>();
+  for (const ev of data.events) eventMap.set(ev.id, ev);
+
+  const todayDate = new Date();
+  const todayIso = `${todayDate.getFullYear()}-${String(todayDate.getMonth() + 1).padStart(2, '0')}-${String(
+    todayDate.getDate()
+  ).padStart(2, '0')}`;
+  const in14 = new Date(todayDate.getTime() + 14 * 86400000);
+  const in14Iso = `${in14.getFullYear()}-${String(in14.getMonth() + 1).padStart(2, '0')}-${String(
+    in14.getDate()
+  ).padStart(2, '0')}`;
+
+  return defs.map((def) => {
+    const periodSales = data.sales.filter((s) => s.date >= def.startDate && s.date <= def.endDate);
+    let grossSales = 0;
+    let meGross = 0;
+    let exemptSales = 0;
+    for (const s of periodSales) {
+      grossSales += s.price;
+      const st = resolveState(eventMap.get(s.eventId), `${s.marketLocation} ${s.eventId}`);
+      if (st === 'ME') meGross += s.price;
+      else exemptSales += s.price;
+    }
+    const { taxableSales: meTaxableSales, taxDue: meTaxDue } = computeMaineSalesTax(meGross, prefs.meTaxIncluded);
+    const filed = prefs.filedPeriods.includes(def.id);
+    let status: MaineSalesTaxPeriod['status'] = 'open';
+    if (filed) status = 'filed';
+    else if (todayIso > def.dueDate) status = 'overdue';
+    else if (todayIso > def.endDate || in14Iso >= def.dueDate) status = 'due-soon';
+    else if (todayIso < def.startDate) status = 'upcoming';
+
+    return {
+      ...def,
+      grossSales,
+      meGross,
+      meTaxableSales,
+      meTaxDue,
+      exemptSales,
+      saleCount: periodSales.length,
+      filed,
+      status,
+    };
+  });
+}
+
+export function getNextDueMaineReminder(
+  data: BusinessData,
+  prefs: TaxPrefs = loadTaxPrefs()
+): MaineSalesTaxPeriod | null {
+  const nowYear = new Date().getFullYear();
+  const candidates = [
+    ...buildMaineSalesTaxPeriods(data, String(nowYear - 1), prefs),
+    ...buildMaineSalesTaxPeriods(data, String(nowYear), prefs),
+  ];
+  for (const p of candidates) {
+    if (p.filed) continue;
+    if ((p.status === 'overdue' || p.status === 'due-soon') && (p.meGross > 0 || prefs.meRegistered)) {
+      return p;
+    }
+  }
+  return null;
 }
 
 export function exportCleanSalesTaxCsv(data: BusinessData, year: string) {
@@ -114,8 +375,19 @@ export function exportCleanSalesTaxCsv(data: BusinessData, year: string) {
     ];
   });
   rows.push([]);
-  rows.push(['SUMMARY', 'Maine Taxable Sales (ME)', 'ME', '', '', '', sum.meSales.toFixed(2)]);
-  rows.push(['SUMMARY', 'Est. Maine Sales Tax (5.5%)', 'ME', '', '', '', sum.estMeTax.toFixed(2)]);
+  rows.push([
+    'SUMMARY',
+    sum.meTaxIncluded ? 'Maine Gross Collected (Tax Included)' : 'Maine Taxable Sales (ME)',
+    'ME',
+    '',
+    '',
+    '',
+    sum.meSales.toFixed(2),
+  ]);
+  if (sum.meTaxIncluded) {
+    rows.push(['SUMMARY', 'Maine Taxable Net (ME Gross ÷ 1.055)', 'ME', '', '', '', sum.meTaxableSales.toFixed(2)]);
+  }
+  rows.push(['SUMMARY', 'Est. Maine Sales Tax Due (5.5%)', 'ME', '', '', '', sum.estMeTax.toFixed(2)]);
   rows.push(['SUMMARY', 'New Hampshire Non-Taxable Sales (NH)', 'NH', '', '', '', sum.nhSales.toFixed(2)]);
   if (sum.shippedSales > 0) {
     rows.push(['SUMMARY', 'Out-of-State Shipped Sales (No ME Tax)', 'Out-of-State', '', '', '', sum.shippedSales.toFixed(2)]);
@@ -286,7 +558,8 @@ export function openPrintableTaxReport(data: BusinessData, year: string) {
       <table>
         <thead><tr><th>Jurisdiction</th><th class="num">Sales</th></tr></thead>
         <tbody>
-          <tr><td>Maine (5.5% Taxable)</td><td class="num">${fmtMoney(sum.meSales)}</td></tr>
+          <tr><td>${sum.meTaxIncluded ? 'Maine Collected (Tax Included)' : 'Maine (5.5% Taxable)'}</td><td class="num">${fmtMoney(sum.meSales)}</td></tr>
+          ${sum.meTaxIncluded ? `<tr><td>Maine Taxable Net (÷ 1.055)</td><td class="num">${fmtMoney(sum.meTaxableSales)}</td></tr>` : ''}
           <tr><td>Est. Maine Sales Tax Due (5.5%)</td><td class="num">${fmtMoney(sum.estMeTax)}</td></tr>
           <tr><td>New Hampshire (0% Non-Taxable)</td><td class="num">${fmtMoney(sum.nhSales)}</td></tr>
           ${sum.shippedSales > 0 ? `<tr><td>Out-of-State / Shipped (0% Non-Taxable in ME)</td><td class="num">${fmtMoney(sum.shippedSales)}</td></tr>` : ''}
@@ -338,6 +611,25 @@ export function openPrintableTaxReport(data: BusinessData, year: string) {
          </table>`
       : ''
   }
+
+  <h2>Estimated Schedule C &amp; Income Tax Set-Aside (Budgeting Only)</h2>
+  <table>
+    <tbody>
+      <tr><td>Gross Sales</td><td class="num">${fmtMoney(sum.grossSales)}</td></tr>
+      ${sum.incomeEstimate.salesTaxRemitted > 0 ? `<tr><td>Less: Maine Sales Tax Remitted (Tax-Included Mode)</td><td class="num">-${fmtMoney(sum.incomeEstimate.salesTaxRemitted)}</td></tr>` : ''}
+      <tr><td>Less: Schedule C Business Expenses</td><td class="num">-${fmtMoney(sum.totalExpenses)}</td></tr>
+      <tr><td>Less: IRS Business Mileage (${sum.totalMiles.toFixed(1)} mi × $${sum.irsRate.toFixed(2)})</td><td class="num">-${fmtMoney(sum.mileageDeduction)}</td></tr>
+      ${sum.incomeEstimate.assetDeduction > 0 ? `<tr><td>Less: Shop Equipment / Section 179</td><td class="num">-${fmtMoney(sum.incomeEstimate.assetDeduction)}</td></tr>` : ''}
+      <tr class="total"><td>Estimated Schedule C Net Profit</td><td class="num">${fmtMoney(sum.incomeEstimate.scheduleCNetProfit)}</td></tr>
+      <tr><td>Est. Federal Self-Employment Tax (15.3% on 92.35% if ≥ $400)</td><td class="num">${fmtMoney(sum.incomeEstimate.seTax)}</td></tr>
+      <tr><td>Est. Federal Income Tax (${sum.prefs.fedBracketPct}% bracket, after ½ SE + 20% QBI)</td><td class="num">${fmtMoney(sum.incomeEstimate.fedTax)}</td></tr>
+      <tr><td>Est. Maine State Income Tax (${sum.prefs.meIncomeTaxPct}%)</td><td class="num">${fmtMoney(sum.incomeEstimate.meIncomeTax)}</td></tr>
+      <tr class="total"><td>Suggested Total Tax Set-Aside (Quarterly: ${fmtMoney(sum.incomeEstimate.quarterlyEstimate)})</td><td class="num">${fmtMoney(sum.incomeEstimate.totalEstimatedTax)}</td></tr>
+    </tbody>
+  </table>
+  <p style="font-size:11px;color:#52525b;margin-top:8px;">
+    Planning estimate only — standard deduction, filing status, W-2 withholding, credits, and depreciation rules vary. Confirm final tax returns with your CPA or tax software.
+  </p>
 </body>
 </html>`);
   win.document.close();
