@@ -178,6 +178,9 @@ export default function PublicStorefront({
   const [showAllPortfolio, setShowAllPortfolio] = useState<boolean>(false);
   const [portfolioPage, setPortfolioPage] = useState<number>(0);
   const [portfolioPaused, setPortfolioPaused] = useState<boolean>(false);
+  const [showAllReviews, setShowAllReviews] = useState<boolean>(false);
+  const [reviewPage, setReviewPage] = useState<number>(0);
+  const [reviewsPaused, setReviewsPaused] = useState<boolean>(false);
   const [lightboxItem, setLightboxItem] = useState<PortfolioItem | null>(null);
   const [reviewLightboxPhoto, setReviewLightboxPhoto] = useState<{ url: string; caption: string } | null>(null);
 
@@ -380,6 +383,40 @@ export default function PublicStorefront({
     }
     return result;
   }, [filteredPortfolio, showAllPortfolio, portfolioPage]);
+
+  const REVIEWS_PAGE_SIZE = 3;
+  const totalReviewPages = Math.max(1, Math.ceil(reviews.length / REVIEWS_PAGE_SIZE));
+
+  useEffect(() => {
+    if (reviewPage >= totalReviewPages) {
+      setReviewPage(0);
+    }
+  }, [reviewPage, totalReviewPages]);
+
+  useEffect(() => {
+    if (
+      showAllReviews ||
+      totalReviewPages <= 1 ||
+      reviewsPaused ||
+      reviewLightboxPhoto ||
+      reviewFormOpen ||
+      customizerOpen
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setReviewPage((p) => (p + 1) % totalReviewPages);
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [showAllReviews, totalReviewPages, reviewsPaused, reviewLightboxPhoto, reviewFormOpen, customizerOpen]);
+
+  const visibleReviews = useMemo(() => {
+    if (showAllReviews || reviews.length <= REVIEWS_PAGE_SIZE) {
+      return reviews;
+    }
+    const start = reviewPage * REVIEWS_PAGE_SIZE;
+    return reviews.slice(start, start + REVIEWS_PAGE_SIZE);
+  }, [reviews, showAllReviews, reviewPage]);
 
   const handleRequestSimilar = (item: PortfolioItem) => {
     setReferenceItem(item.itemName);
@@ -1223,57 +1260,126 @@ export default function PublicStorefront({
         )}
 
         {reviews.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {reviews.slice(0, 6).map((rev) => (
-              <div
-                key={rev.id}
-                className="rounded-2xl bg-[#FFFDF8] border border-[#E5D8C5] p-5 shadow-xs flex flex-col justify-between gap-3"
-              >
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-0.5 text-amber-500">
-                      {Array.from({ length: Math.max(1, Math.min(5, rev.rating || 5)) }).map((_, i) => (
-                        <Star key={i} className="w-3.5 h-3.5 fill-amber-500" />
-                      ))}
+          <div className="space-y-4">
+            <div
+              className="grid grid-cols-1 md:grid-cols-3 gap-4"
+              onMouseEnter={() => setReviewsPaused(true)}
+              onMouseLeave={() => setReviewsPaused(false)}
+            >
+              {visibleReviews.map((rev) => (
+                <div
+                  key={rev.id}
+                  className="rounded-2xl bg-[#FFFDF8] border border-[#E5D8C5] p-5 shadow-xs flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-0.5 text-amber-500">
+                        {Array.from({ length: Math.max(1, Math.min(5, rev.rating || 5)) }).map((_, i) => (
+                          <Star key={i} className="w-3.5 h-3.5 fill-amber-500" />
+                        ))}
+                      </div>
+                      {rev.source && (
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#F3E8D6] text-[#8A4212]">
+                          {rev.source}
+                        </span>
+                      )}
                     </div>
-                    {rev.source && (
-                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#F3E8D6] text-[#8A4212]">
-                        {rev.source}
-                      </span>
+                    {rev.photoDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReviewLightboxPhoto({
+                            url: rev.photoDataUrl!,
+                            caption: `${rev.author}${rev.itemName ? ` — ${rev.itemName}` : ''}`,
+                          })
+                        }
+                        className="w-full overflow-hidden rounded-xl border border-[#EFE6D6] cursor-pointer group block"
+                        title="Click to enlarge review photo"
+                      >
+                        <img
+                          src={rev.photoDataUrl}
+                          alt={rev.itemName ? `${rev.itemName} shared by ${rev.author}` : `Review photo by ${rev.author}`}
+                          className="h-40 w-full object-cover group-hover:scale-[1.02] transition-transform"
+                        />
+                      </button>
                     )}
+                    <p className="text-xs sm:text-sm text-[#4A3628] leading-relaxed">
+                      &ldquo;{rev.quote}&rdquo;
+                    </p>
                   </div>
-                  {rev.photoDataUrl && (
+                  <div className="pt-2 border-t border-[#EFE6D6] text-xs">
+                    <div className="font-extrabold text-[#2B1E16]">
+                      {rev.author}
+                      {rev.location ? ` · ${rev.location}` : ''}
+                    </div>
+                    {rev.itemName && <div className="text-[11px] text-[#7A5E4B]">{rev.itemName}</div>}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {reviews.length > REVIEWS_PAGE_SIZE && (
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                {!showAllReviews ? (
+                  <>
+                    <div className="inline-flex items-center gap-1.5 bg-[#FFFDF8] border border-[#E5D8C5] rounded-full px-2 py-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReviewPage((p) => (p - 1 + totalReviewPages) % totalReviewPages)
+                        }
+                        aria-label="Previous reviews set"
+                        className="p-1 rounded-full hover:bg-[#EFE6D6] text-[#5B4333] cursor-pointer"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <div className="flex items-center gap-1.5 px-1">
+                        {Array.from({ length: totalReviewPages }).map((_, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setReviewPage(idx)}
+                            aria-label={`Reviews view ${idx + 1}`}
+                            className={`h-2 rounded-full transition-all cursor-pointer ${
+                              reviewPage === idx
+                                ? 'w-5 bg-[#9A4A12]'
+                                : 'w-2 bg-[#D6C3AC] hover:bg-[#B29778]'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setReviewPage((p) => (p + 1) % totalReviewPages)}
+                        aria-label="Next reviews set"
+                        className="p-1 rounded-full hover:bg-[#EFE6D6] text-[#5B4333] cursor-pointer"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+
                     <button
                       type="button"
-                      onClick={() =>
-                        setReviewLightboxPhoto({
-                          url: rev.photoDataUrl!,
-                          caption: `${rev.author}${rev.itemName ? ` — ${rev.itemName}` : ''}`,
-                        })
-                      }
-                      className="w-full overflow-hidden rounded-xl border border-[#EFE6D6] cursor-pointer group block"
-                      title="Click to enlarge review photo"
+                      onClick={() => setShowAllReviews(true)}
+                      className="px-4 py-2 rounded-full bg-[#2B1E16] hover:bg-[#3F2C20] text-[#FAF5EC] text-xs font-bold shadow-xs transition-colors cursor-pointer"
                     >
-                      <img
-                        src={rev.photoDataUrl}
-                        alt={rev.itemName ? `${rev.itemName} shared by ${rev.author}` : `Review photo by ${rev.author}`}
-                        className="h-40 w-full object-cover group-hover:scale-[1.02] transition-transform"
-                      />
+                      Show All {reviews.length} Reviews
                     </button>
-                  )}
-                  <p className="text-xs sm:text-sm text-[#4A3628] leading-relaxed">
-                    &ldquo;{rev.quote}&rdquo;
-                  </p>
-                </div>
-                <div className="pt-2 border-t border-[#EFE6D6] text-xs">
-                  <div className="font-extrabold text-[#2B1E16]">
-                    {rev.author}
-                    {rev.location ? ` · ${rev.location}` : ''}
-                  </div>
-                  {rev.itemName && <div className="text-[11px] text-[#7A5E4B]">{rev.itemName}</div>}
-                </div>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAllReviews(false);
+                      setReviewPage(0);
+                    }}
+                    className="px-4 py-2 rounded-full bg-[#EFE6D6] hover:bg-[#E2D4BF] text-[#2B1E16] text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    Show 3 Rotating Reviews
+                  </button>
+                )}
               </div>
-            ))}
+            )}
           </div>
         ) : (
           !reviewFormOpen && (
